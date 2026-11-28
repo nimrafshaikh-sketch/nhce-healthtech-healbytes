@@ -10,4 +10,7 @@ urlpatterns = [
     path("prescriptions/", views.PrescriptionListCreateView.as_view(), name="prescription-list-create"),
     path("prescriptions/<int:pk>/", views.PrescriptionDetailView.as_view(), name="prescription-detail"),
     path("intelligence/", views.MedicationIntelligenceView.as_view(), name="medication-intelligence"),
+    # Medication adherence logs (per-dose taken/missed tracking)
+    path("logs/", views.MedicationLogListCreateView.as_view(), name="medication-log-list-create"),
+    path("logs/<int:pk>/", views.MedicationLogDetailView.as_view(), name="medication-log-detail"),
 ]

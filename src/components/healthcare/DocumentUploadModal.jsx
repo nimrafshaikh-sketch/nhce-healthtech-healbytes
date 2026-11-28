@@ -6,8 +6,11 @@ import Button from "../ui/Button";
 import { uploadDocument } from "../../api/documents.api";
 
 const DOC_TYPES = [
-  { value: "LAB_REPORT", label: "Laboratory Diagnostic Report" },
   { value: "PRESCRIPTION", label: "Prescription / Medication Order" },
+  { value: "LAB_REPORT", label: "Laboratory Diagnostic Report (CBC, LFT, KFT, etc.)" },
+  { value: "CANCER_REPORT", label: "Cancer / Oncology Report (Biopsy, Histopathology)" },
+  { value: "GENETIC_REPORT", label: "Genetic Test Report" },
+  { value: "SCAN_REPORT", label: "Scan / Imaging Report (CT, MRI, PET, Ultrasound)" },
   { value: "CONSULTATION", label: "Consultation / Progress Note" },
   { value: "DISCHARGE_SUMMARY", label: "Hospital Discharge Summary" },
   { value: "IMAGING_REPORT", label: "Imaging / Radiology Report" },
@@ -16,7 +19,8 @@ const DOC_TYPES = [
 
 export default function DocumentUploadModal({ open, onClose, patientId, onUploaded }) {
   const [title, setTitle] = useState("");
-  const [docType, setDocType] = useState("LAB_REPORT");
+  const [docType, setDocType] = useState("PRESCRIPTION");
+  const [reportDate, setReportDate] = useState("");
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
@@ -42,9 +46,14 @@ export default function DocumentUploadModal({ open, onClose, patientId, onUpload
     setError(null);
 
     const formData = new FormData();
-    formData.append("patient", patientId);
+    if (patientId) {
+      formData.append("patient", patientId);
+    }
     formData.append("title", title || file.name);
     formData.append("document_type", docType);
+    if (reportDate) {
+      formData.append("report_date", reportDate);
+    }
     formData.append("file", file);
 
     try {
@@ -54,7 +63,8 @@ export default function DocumentUploadModal({ open, onClose, patientId, onUpload
         setSuccess(false);
         setFile(null);
         setTitle("");
-        setDocType("LAB_REPORT");
+        setReportDate("");
+        setDocType("PRESCRIPTION");
         onClose();
         if (onUploaded) onUploaded(res);
       }, 1000);
@@ -104,6 +114,13 @@ export default function DocumentUploadModal({ open, onClose, patientId, onUpload
                 ))}
               </select>
             </div>
+
+            <Input
+              label="Report Date (optional)"
+              type="date"
+              value={reportDate}
+              onChange={(e) => setReportDate(e.target.value)}
+            />
 
             {/* File Dropzone */}
             <div className="space-y-1">

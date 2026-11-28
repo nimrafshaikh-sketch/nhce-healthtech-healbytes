@@ -14,10 +14,15 @@ class Appointment(TimeStampedModel):
     """
 
     class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
         SCHEDULED = "scheduled", "Scheduled"
         CONFIRMED = "confirmed", "Confirmed"
+        CHECKED_IN = "checked_in", "Checked In"
+        WAITING = "waiting", "Waiting"
+        WITH_DOCTOR = "with_doctor", "With Doctor"
         COMPLETED = "completed", "Completed"
         CANCELLED = "cancelled", "Cancelled"
+        REJECTED = "rejected", "Rejected"
         NO_SHOW = "no_show", "No show"
 
     patient = models.ForeignKey("patients.Patient", on_delete=models.CASCADE, related_name="appointments")
@@ -33,7 +38,9 @@ class Appointment(TimeStampedModel):
     scheduled_at = models.DateTimeField()
     duration_minutes = models.PositiveIntegerField(default=30)
     reason = models.CharField(max_length=255, blank=True)
-    status = models.CharField(max_length=15, choices=Status.choices, default=Status.SCHEDULED)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.SCHEDULED)
+    queue_number = models.PositiveIntegerField(null=True, blank=True)
+    checked_in_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
 
     class Meta:

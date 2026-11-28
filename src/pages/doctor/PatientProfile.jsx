@@ -5,7 +5,6 @@ import {
   Plus,
   CalendarPlus,
   FlaskConical,
-  UploadCloud,
   FileText,
   ExternalLink,
   ShieldCheck,
@@ -26,12 +25,11 @@ import Modal from "../../components/ui/Modal";
 import Input from "../../components/ui/Input";
 import MedicationFormModal from "../../components/healthcare/MedicationFormModal";
 import LabOrderModal from "../../components/healthcare/LabOrderModal";
-import DocumentUploadModal from "../../components/healthcare/DocumentUploadModal";
 import PrescriptionVerificationModal from "../../components/healthcare/PrescriptionVerificationModal";
-import PrescriptionFormModal from "../../components/doctor/PrescriptionFormModal";
 import { useData } from "../../context/DataContext";
 import { getPatientAISummary } from "../../api/analytics.api";
 import { getPatientDetail, getPatientHistory } from "../../api/patients.api";
+import { getPatientMedicalRecords } from "../../api/medicalHistory.api";
 import { orderLabTest, getLabResultsForPatient, reviewLabResult } from "../../api/lab.api";
 import { getDocuments, getDocumentViewUrl } from "../../api/documents.api";
 import { getMedications, updateMedication } from "../../api/medication.api";
@@ -41,7 +39,7 @@ import { createAppointment } from "../../api/appointment.api";
 import { useAuth } from "../../context/AuthContext";
 import DoctorAgentChat from "../../components/doctor/DoctorAgentChat";
 
-const TABS = ["Overview", "History", "AI Copilot", "Documents", "Check-ins", "Medications", "Prescriptions", "Labs"];
+const TABS = ["Overview", "History", "Cancer Info", "Genetic Tests", "AI Copilot", "Documents", "Check-ins", "Medications", "Prescriptions", "Labs"];
 
 export default function PatientProfile() {
   const { id } = useParams();
@@ -72,10 +70,9 @@ export default function PatientProfile() {
   const [tab, setTab] = useState("Overview");
   const [medModalOpen, setMedModalOpen] = useState(false);
   const [editingMedication, setEditingMedication] = useState(null);
-  const [prescModalOpen, setPrescModalOpen] = useState(false);
   const [labModalOpen, setLabModalOpen] = useState(false);
-  const [docUploadOpen, setDocUploadOpen] = useState(false);
   const [verifyPrescriptionDoc, setVerifyPrescriptionDoc] = useState(null);
+  const [medicalRecords, setMedicalRecords] = useState({ medical_history: [], cancer_diagnoses: [], genetic_tests: [] });
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const [followUpForm, setFollowUpForm] = useState({ date: "", time: "10:30", reason: "" });
   const [followUpSaving, setFollowUpSaving] = useState(false);
@@ -180,6 +177,17 @@ export default function PatientProfile() {
       fetchDocList();
       fetchPrescriptionsAndLabs();
       fetchMedications();
+      getPatientMedicalRecords(effectiveId)
+        .then((data) => {
+          if (data) {
+            setMedicalRecords({
+              medical_history: data.medical_history || [],
+              cancer_diagnoses: data.cancer_diagnoses || [],
+              genetic_tests: data.genetic_tests || [],
+            });
+          }
+        })
+        .catch((err) => console.error("Error fetching medical records:", err));
     }
   }, [effectiveId, fetchSummary, fetchHistory, fetchDocList, fetchPrescriptionsAndLabs, fetchMedications]);
 
@@ -258,14 +266,6 @@ export default function PatientProfile() {
     fetchPrescriptionsAndLabs();
   }
 
-  function handleDocumentUploaded() {
-    fetchDocList();
-    fetchSummary();
-    fetchPrescriptionsAndLabs();
-    fetchMedications();
-    if (refreshData) refreshData();
-  }
-
   function handlePrescriptionVerified() {
     fetchDocList();
     fetchSummary();
@@ -306,12 +306,6 @@ export default function PatientProfile() {
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
-            <Button variant="primary" leftIcon={<Sparkles size={15} />} onClick={() => setPrescModalOpen(true)}>
-              Upload / Add Prescription
-            </Button>
-            <Button variant="secondary" leftIcon={<UploadCloud size={15} />} onClick={() => setDocUploadOpen(true)}>
-              Upload Document
-            </Button>
             <Button variant="secondary" leftIcon={<Plus size={15} />} onClick={() => setMedModalOpen(true)}>
               Add Medication
             </Button>
@@ -376,11 +370,6 @@ export default function PatientProfile() {
               {/* AI Clinical Brief & History Summary */}
               <div className="lg:col-span-3">
                 <AIHistorySummaryCard summary={aiSummary} loading={summaryLoading} />
-              </div>
-
-              {/* Live AI Copilot Assistant in Overview */}
-              <div className="lg:col-span-3">
-                <DoctorAgentChat patientId={patient.id} patientName={patient.name} />
               </div>
 
               <div className="rounded-2xl border border-ink-300/15 bg-white p-6 shadow-card lg:col-span-2">
@@ -487,6 +476,80 @@ export default function PatientProfile() {
             </div>
           )}
 
+          {tab === "Cancer Info" && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-ink-900">Oncology &amp; Cancer Diagnosis Records</h2>
+                <p className="text-xs text-ink-500">
+                  Optional cancer staging, histopathology, biopsy, and tumour records for this patient.
+                </p>
+              </div>
+              {medicalRecords.cancer_diagnoses.length === 0 ? (
+                <EmptyState
+                  title="No cancer diagnosis recorded"
+                  description="Cancer-specific fields are optional and only populated when applicable."
+                />
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {medicalRecords.cancer_diagnoses.map((c) => (
+                    <div key={c.id} className="rounded-2xl border border-ink-300/15 bg-white p-5 shadow-card space-y-2 text-xs">
+                      <h3 className="text-sm font-bold text-ink-900">{c.cancer_type || "Oncology Record"}</h3>
+                      <div className="grid grid-cols-2 gap-2 text-ink-600">
+                        {c.primary_location && <p><strong>Location:</strong> {c.primary_location}</p>}
+                        {c.diagnosis_date && <p><strong>Diagnosis Date:</strong> {new Date(c.diagnosis_date).toLocaleDateString()}</p>}
+                        {c.stage && <p><strong>Stage:</strong> {c.stage}</p>}
+                        {c.grade && <p><strong>Grade:</strong> {c.grade}</p>}
+                        {c.tumour_size && <p><strong>Tumour Size:</strong> {c.tumour_size}</p>}
+                        {c.treatment_intent && <p><strong>Intent:</strong> {c.treatment_intent}</p>}
+                      </div>
+                      {c.histopathology && <p className="text-ink-700 pt-1"><strong>Histopathology:</strong> {c.histopathology}</p>}
+                      {c.biopsy_findings && <p className="text-ink-700"><strong>Biopsy:</strong> {c.biopsy_findings}</p>}
+                      {c.has_metastasis && (
+                        <p className="text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg">
+                          <strong>Metastasis:</strong> {c.metastasis_sites || "Present"}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "Genetic Tests" && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-ink-900">Genetic &amp; Genomic Test Records</h2>
+                <p className="text-xs text-ink-500">
+                  Germline and somatic variant findings linked to patient-uploaded genetic reports.
+                </p>
+              </div>
+              {medicalRecords.genetic_tests.length === 0 ? (
+                <EmptyState
+                  title="No genetic test records"
+                  description="Genetic testing details are optional and appear here when available."
+                />
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {medicalRecords.genetic_tests.map((g) => (
+                    <div key={g.id} className="rounded-2xl border border-ink-300/15 bg-white p-5 shadow-card space-y-2 text-xs">
+                      <h3 className="text-sm font-bold text-ink-900">
+                        {g.test_name} {g.gene_name ? `(${g.gene_name})` : ""}
+                      </h3>
+                      <div className="grid grid-cols-2 gap-2 text-ink-600">
+                        {g.genetic_variant && <p><strong>Variant:</strong> {g.genetic_variant}</p>}
+                        {g.germline_somatic && <p><strong>Classification:</strong> {g.germline_somatic}</p>}
+                        {g.variant_classification && <p><strong>Pathogenicity:</strong> {g.variant_classification}</p>}
+                        {g.testing_date && <p><strong>Test Date:</strong> {new Date(g.testing_date).toLocaleDateString()}</p>}
+                      </div>
+                      {g.test_result && <p className="text-ink-700 pt-1"><strong>Result:</strong> {g.test_result}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {tab === "AI Copilot" && (
             <div className="space-y-6">
               <div className="rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-50 to-indigo-50/60 p-5 shadow-xs">
@@ -510,14 +573,11 @@ export default function PatientProfile() {
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-semibold text-ink-900">Patient Clinical Documents & Lab Reports</h2>
+                  <h2 className="text-base font-semibold text-ink-900">Patient Clinical Documents &amp; Lab Reports</h2>
                   <p className="text-xs text-ink-500">
-                    Uploaded diagnostic files, prescriptions, and reports parsed with OCR and indexed for patient-scoped RAG.
+                    Patient-uploaded diagnostic files, prescriptions, and reports parsed with OCR for your review and verification.
                   </p>
                 </div>
-                <Button leftIcon={<UploadCloud size={15} />} onClick={() => setDocUploadOpen(true)}>
-                  Upload Document
-                </Button>
               </div>
 
               {docsLoading ? (
@@ -615,12 +675,7 @@ export default function PatientProfile() {
               ) : (
                 <EmptyState
                   title="No clinical documents uploaded"
-                  description="Upload lab reports, scans, or prescriptions to enable OCR extraction and patient-scoped RAG retrieval."
-                  action={
-                    <Button leftIcon={<UploadCloud size={15} />} onClick={() => setDocUploadOpen(true)}>
-                      Upload Document
-                    </Button>
-                  }
+                  description="Documents uploaded by the patient (prescriptions, lab reports, scans, cancer/genetic reports) will appear here for review."
                 />
               )}
             </div>
@@ -669,34 +724,21 @@ export default function PatientProfile() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-brand-200 shadow-sm">
                 <div>
                   <h3 className="font-bold text-ink-900 flex items-center gap-2">
-                    Prescriptions & Medication Orders
+                    Verified Prescriptions &amp; Medication Orders
                     <span className="text-[11px] font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-full border border-brand-200">
-                      OCR Auto-Extract Enabled
+                      Doctor-Verified Only
                     </span>
                   </h3>
                   <p className="text-xs text-ink-500 mt-0.5">
-                    Upload a prescription photo/PDF to automatically extract tablets and schedule reminders on the patient dashboard.
+                    Prescriptions uploaded by the patient and verified in the Documents tab appear here as active orders.
                   </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button size="sm" variant="primary" leftIcon={<Sparkles size={14} />} onClick={() => setPrescModalOpen(true)}>
-                    Upload Prescription Photo
-                  </Button>
-                  <Button size="sm" variant="secondary" leftIcon={<Plus size={14} />} onClick={() => setPrescModalOpen(true)}>
-                    Issue Manually
-                  </Button>
                 </div>
               </div>
 
               {prescriptions.length === 0 ? (
                 <EmptyState
-                  title="No prescriptions yet"
-                  description="Upload a written prescription photo or issue one manually to schedule medications for this patient."
-                  action={
-                    <Button size="sm" leftIcon={<Sparkles size={14} />} onClick={() => setPrescModalOpen(true)}>
-                      Upload Written Prescription
-                    </Button>
-                  }
+                  title="No verified prescriptions yet"
+                  description="When the patient uploads a prescription, review and verify it in the Documents tab to activate medications."
                 />
               ) : (
                 prescriptions.map((p) => (
@@ -836,29 +878,6 @@ export default function PatientProfile() {
         onSubmit={handleOrderLab}
       />
 
-      <PrescriptionFormModal
-        open={prescModalOpen}
-        onClose={() => {
-          setPrescModalOpen(false);
-          fetchPrescriptionsAndLabs();
-          fetchMedications();
-          fetchSummary();
-        }}
-        onSuccess={(doc) => {
-          setPrescModalOpen(false);
-          fetchPrescriptionsAndLabs();
-          fetchMedications();
-          fetchSummary();
-          fetchDocList();
-          if (refreshData) refreshData();
-          
-          if (doc && (doc.status === "REVIEW_REQUIRED" || doc.document_type === "PRESCRIPTION")) {
-            setVerifyPrescriptionDoc(doc);
-          }
-        }}
-        patientId={patient.id}
-      />
-
       {verifyPrescriptionDoc && (
         <PrescriptionVerificationModal
           open={!!verifyPrescriptionDoc}
@@ -867,20 +886,6 @@ export default function PatientProfile() {
           onVerified={handlePrescriptionVerified}
         />
       )}
-
-      <DocumentUploadModal
-        open={docUploadOpen}
-        onClose={() => setDocUploadOpen(false)}
-        patientId={patient.id}
-        onUploaded={handleDocumentUploaded}
-      />
-
-      <PrescriptionVerificationModal
-        open={!!verifyPrescriptionDoc}
-        onClose={() => setVerifyPrescriptionDoc(null)}
-        document={verifyPrescriptionDoc}
-        onVerified={handlePrescriptionVerified}
-      />
 
       <Modal open={followUpOpen} onClose={() => setFollowUpOpen(false)} title="Schedule Follow-up">
         <form onSubmit={handleScheduleFollowUp} className="space-y-4">

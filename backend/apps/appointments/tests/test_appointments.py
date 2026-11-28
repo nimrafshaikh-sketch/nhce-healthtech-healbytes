@@ -65,10 +65,12 @@ class AppointmentApiTests(APITestCase):
         resp = self.client.post(reverse("appointment-list-create"), payload, format="json", **self.doctor_headers)
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_patient_cannot_book_appointment(self):
-        payload = {"patient": self.patient.id, "doctor": self.doctor.id, "scheduled_at": self.when}
+    def test_patient_can_request_appointment_for_self_only(self):
+        payload = {"doctor": self.doctor.id, "scheduled_at": self.when, "reason": "Checkup"}
         resp = self.client.post(reverse("appointment-list-create"), payload, format="json", **self.patient_headers)
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
+        self.assertEqual(resp.data["status"], "requested")
+        self.assertEqual(resp.data["patient"], self.patient.id)
 
     def test_doctor_can_reschedule_own_appointment(self):
         appt = Appointment.objects.create(patient=self.patient, doctor=self.doctor, scheduled_at=self.when)

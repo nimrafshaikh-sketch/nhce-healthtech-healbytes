@@ -122,3 +122,18 @@ class ReceptionistPatientCreateSerializer(serializers.ModelSerializer):
             "caretaker_phone_number", "caretaker_email",
         ]
         read_only_fields = ["id"]
+
+    def validate(self, attrs):
+        phone = (attrs.get("phone_number") or "").strip()
+        full_name = (attrs.get("full_name") or "").strip()
+        dob = attrs.get("date_of_birth")
+
+        if phone and Patient.objects.filter(phone_number=phone).exists():
+            raise serializers.ValidationError(
+                {"phone_number": "A patient with this phone number is already registered."}
+            )
+        if full_name and dob and Patient.objects.filter(full_name__iexact=full_name, date_of_birth=dob).exists():
+            raise serializers.ValidationError(
+                {"full_name": "A patient with this name and date of birth is already registered."}
+            )
+        return attrs

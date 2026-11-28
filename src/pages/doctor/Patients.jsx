@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { Search, Plus, Loader2, Sparkles } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Plus, Loader2 } from "lucide-react";
 import Topbar from "../../components/layout/Topbar";
 import Button from "../../components/ui/Button";
 import PatientCard from "../../components/healthcare/PatientCard";
@@ -10,7 +10,6 @@ import { useData } from "../../context/DataContext";
 import { formatRelativeTime } from "../../utils/dateUtils";
 import { searchMyPatients } from "../../api/patients.api";
 import { USE_MOCK } from "../../api/client";
-import DoctorAgentChat from "../../components/doctor/DoctorAgentChat";
 
 const FILTERS = [
   { key: "ALL", label: "All" },
@@ -22,9 +21,9 @@ const FILTERS = [
 export default function Patients() {
   const { patients: allPatients } = useData();
   const navigate = useNavigate();
-  const [query, setQuery] = useState("");
+  const [searchParams] = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get("q") || "");
   const [filter, setFilter] = useState("ALL");
-  const [copilotOpen, setCopilotOpen] = useState(false);
   // Debounced server-side search results (live mode only - see
   // api/patients.api.js::searchMyPatients). null means "not currently
   // searching", i.e. fall back to the doctor's already-loaded full list.
@@ -77,58 +76,33 @@ export default function Patients() {
 
   return (
     <>
-      <Topbar title="Patients" subtitle="Manage and monitor your patients." />
+      <Topbar
+        title="Patients"
+        subtitle="Manage and monitor your patients."
+        searchValue={query}
+        onSearchChange={setQuery}
+      />
       <main className="flex-1 px-6 py-6">
-        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-xs">
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-300" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search patients…"
-              className="w-full rounded-xl border border-ink-300/30 bg-white py-2.5 pl-9 pr-9 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
-            />
-            {searchLoading && (
-              <Loader2
-                size={15}
-                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-ink-300"
-              />
-            )}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {FILTERS.map((f) => (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
+                  filter === f.key
+                    ? "bg-brand-700 text-white"
+                    : "border border-ink-300/20 bg-white text-ink-500 hover:text-ink-800"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+            {searchLoading && <Loader2 size={15} className="animate-spin text-ink-400 ml-1" />}
           </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant={copilotOpen ? "primary" : "secondary"}
-              leftIcon={<Sparkles size={16} className={copilotOpen ? "text-amber-200" : "text-amber-500"} />}
-              onClick={() => setCopilotOpen(!copilotOpen)}
-            >
-              {copilotOpen ? "Hide AI Copilot" : "AI Clinical Copilot"}
-            </Button>
-            <Button leftIcon={<Plus size={16} />} onClick={() => navigate("/doctor/patients/new")}>
-              Add Patient
-            </Button>
-          </div>
-        </div>
-
-        {copilotOpen && (
-          <div className="mb-6 animate-in fade-in slide-in-from-top-2 duration-200">
-            <DoctorAgentChat patients={allPatients} />
-          </div>
-        )}
-
-        <div className="mb-5 flex flex-wrap gap-2">
-          {FILTERS.map((f) => (
-            <button
-              key={f.key}
-              onClick={() => setFilter(f.key)}
-              className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
-                filter === f.key
-                  ? "bg-brand-700 text-white"
-                  : "border border-ink-300/25 bg-white text-ink-600 hover:bg-canvas-soft"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+          <Button leftIcon={<Plus size={16} />} onClick={() => navigate("/doctor/patients/new")}>
+            Add Patient
+          </Button>
         </div>
 
         {searchError && (

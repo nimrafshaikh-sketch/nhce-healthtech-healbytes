@@ -35,7 +35,8 @@ class DocumentListCreateView(generics.ListCreateAPIView):
 
     def get_permissions(self):
         if self.request.method == "POST":
-            return [permissions.IsAuthenticated(), (IsDoctor | IsPatient)()]
+            # Only patients upload documents; doctors review/verify only
+            return [permissions.IsAuthenticated(), IsPatient()]
         return [permissions.IsAuthenticated()]
 
     def get_serializer_class(self):
@@ -79,17 +80,10 @@ class DocumentListCreateView(generics.ListCreateAPIView):
         validated_data = serializer.validated_data
         uploaded_file = validated_data["file"]
 
-        # Resolve patient with strict role-based isolation
-        if getattr(user, "is_patient", False):
-            patient = user.patient_profile
-        elif getattr(user, "is_doctor", False):
-            patient = validated_data.get("patient")
-            if not patient:
-                raise ValidationError({"patient": "Doctor must specify target patient."})
-            if patient.doctor_id != user.id:
-                raise PermissionDenied("You can only upload documents for your own assigned patients.")
-        else:
-            raise PermissionDenied("Only assigned doctors and patients can upload medical documents.")
+        # Only patients may upload — enforced by get_permissions(); guard here too
+        if not getattr(user, "is_patient", False):
+            raise PermissionDenied("Only patients can upload medical documents.")
+        patient = user.patient_profile
 
         # Determine MIME type & size
         file_type = uploaded_file.content_type or mimetypes.guess_type(uploaded_file.name)[0] or "application/octet-stream"

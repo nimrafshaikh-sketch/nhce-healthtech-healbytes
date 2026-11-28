@@ -40,7 +40,7 @@ class MedicalDocumentSerializer(serializers.ModelSerializer):
         model = MedicalDocument
         fields = [
             "id", "patient", "patient_name", "uploaded_by", "uploaded_by_name",
-            "document_type", "title", "file_type", "file_size",
+            "document_type", "title", "file_type", "file_size", "report_date",
             "processing_status", "extraction_status", "status",
             "extracted_text", "extracted_data",
             "verified_by", "verified_by_name", "verified_at",
@@ -64,7 +64,7 @@ class MedicalDocumentUploadSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MedicalDocument
-        fields = ["id", "patient", "document_type", "title", "file"]
+        fields = ["id", "patient", "document_type", "title", "file", "report_date"]
         read_only_fields = ["id"]
 
     def validate_file(self, value):

@@ -27,6 +27,9 @@ class MedicalDocument(TimeStampedModel):
         CONSULTATION = "CONSULTATION", "Consultation Note"
         DISCHARGE_SUMMARY = "DISCHARGE_SUMMARY", "Discharge Summary"
         IMAGING_REPORT = "IMAGING_REPORT", "Imaging Report"
+        CANCER_REPORT = "CANCER_REPORT", "Cancer / Oncology Report"
+        GENETIC_REPORT = "GENETIC_REPORT", "Genetic Test Report"
+        SCAN_REPORT = "SCAN_REPORT", "Scan / Imaging Report"
         OTHER = "OTHER", "Other Medical Document"
 
     class ProcessingStatus(models.TextChoices):
@@ -65,6 +68,7 @@ class MedicalDocument(TimeStampedModel):
     file = models.FileField(upload_to=document_file_path)
     file_type = models.CharField(max_length=100, blank=True)
     file_size = models.IntegerField(default=0, help_text="File size in bytes")
+    report_date = models.DateField(null=True, blank=True, help_text="Actual date of the medical report (may differ from upload date)")
 
     processing_status = models.CharField(
         max_length=20,

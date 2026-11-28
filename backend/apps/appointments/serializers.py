@@ -1,3 +1,4 @@
+from datetime import timedelta
 from rest_framework import serializers
 
 from apps.accounts.models import User
@@ -13,22 +14,55 @@ class AppointmentSerializer(serializers.ModelSerializer):
         model = Appointment
         fields = [
             "id", "patient", "patient_name", "doctor", "doctor_name", "created_by",
-            "scheduled_at", "duration_minutes", "reason", "status", "notes",
+            "scheduled_at", "duration_minutes", "reason", "status",
+            "queue_number", "checked_in_at", "notes",
             "created_at", "updated_at",
         ]
-        read_only_fields = ["id", "created_by", "status", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_by", "status", "queue_number", "checked_in_at", "created_at", "updated_at"]
 
 
 class AppointmentWriteSerializer(serializers.ModelSerializer):
-    """Used for both create (Doctor: own patients / Receptionist: any) and
-    update/reschedule - see apps.appointments.views for who's allowed which.
+    """Used for both create (Doctor: own patients / Receptionist: any / Patient: self request)
+    and update/reschedule - see apps.appointments.views for who's allowed which.
     """
     doctor = serializers.PrimaryKeyRelatedField(queryset=User.objects.filter(role=User.Role.DOCTOR))
+    patient = serializers.PrimaryKeyRelatedField(
+        queryset=__import__("apps.patients.models", fromlist=["Patient"]).Patient.objects.all(),
+        required=False,
+    )
 
     class Meta:
         model = Appointment
-        # Doctor/Receptionist can set any status via this field (e.g. mark
-        # completed/no_show/cancelled). Patient never uses this serializer -
-        # see AppointmentConfirmView/AppointmentCancelView instead.
         fields = ["id", "patient", "doctor", "scheduled_at", "duration_minutes", "reason", "notes", "status"]
         read_only_fields = ["id"]
+
+    def validate(self, attrs):
+        doctor = attrs.get("doctor") or getattr(self.instance, "doctor", None)
+        scheduled_at = attrs.get("scheduled_at") or getattr(self.instance, "scheduled_at", None)
+        duration = attrs.get("duration_minutes") or getattr(self.instance, "duration_minutes", 30)
+        new_status = attrs.get("status") or getattr(self.instance, "status", Appointment.Status.SCHEDULED)
+
+        # Skip overlap check when cancelling/rejecting/marking no-show/completing without rescheduling
+        if doctor and scheduled_at and new_status not in (
+            Appointment.Status.CANCELLED,
+            Appointment.Status.REJECTED,
+            Appointment.Status.NO_SHOW,
+            Appointment.Status.COMPLETED,
+        ):
+            new_end = scheduled_at + timedelta(minutes=duration or 30)
+            active_qs = Appointment.objects.filter(doctor=doctor).exclude(
+                status__in=[
+                    Appointment.Status.CANCELLED,
+                    Appointment.Status.NO_SHOW,
+                    Appointment.Status.COMPLETED,
+                ]
+            )
+            if self.instance is not None:
+                active_qs = active_qs.exclude(pk=self.instance.pk)
+            for existing in active_qs.filter(scheduled_at__date=scheduled_at.date()):
+                existing_end = existing.scheduled_at + timedelta(minutes=existing.duration_minutes or 30)
+                if scheduled_at < existing_end and new_end > existing.scheduled_at:
+                    raise serializers.ValidationError(
+                        {"scheduled_at": "Doctor already has another appointment overlapping this time slot."}
+                    )
+        return attrs

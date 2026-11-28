@@ -46,6 +46,8 @@ const RESULT_COPY = {
   },
 };
 
+const DRAFT_KEY = "healbytes_checkin_draft";
+
 export default function CheckIn() {
   const { user } = useAuth();
   const { submitCheckin, currentPatient } = useData();
@@ -53,18 +55,37 @@ export default function CheckIn() {
 
   const [phase, setPhase] = useState("form"); // form | analyzing | result
   const [stepIndex, setStepIndex] = useState(0);
-  const [form, setForm] = useState({
-    feeling: null,
-    symptoms: [], // [{ name, severity }]
-    duration: null,
-    adherence: null,
-    notes: "",
+  const [form, setForm] = useState(() => {
+    try {
+      const saved = localStorage.getItem(DRAFT_KEY);
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      feeling: null,
+      symptoms: [], // [{ name, severity }]
+      duration: null,
+      adherence: null,
+      notes: "",
+    };
   });
   const [aiResult, setAiResult] = useState(null);
   const [submitError, setSubmitError] = useState(null);
 
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+    } catch {
+      // ignore storage errors
+    }
+  }, [form]);
+
   const steps = useMemo(
-    () => (form.symptoms.length ? ["feeling", "symptoms", "severity", "duration", "adherence", "notes"] : ["feeling", "symptoms", "duration", "adherence", "notes"]),
+    () =>
+      form.symptoms.length
+        ? ["feeling", "symptoms", "severity", "duration", "adherence", "notes", "review"]
+        : ["feeling", "symptoms", "duration", "adherence", "notes", "review"],
     [form.symptoms.length]
   );
   const currentStep = steps[stepIndex];
@@ -326,6 +347,25 @@ export default function CheckIn() {
             />
           </div>
         )}
+
+        {currentStep === "review" && (
+          <div className="space-y-4">
+            <h1 className="text-lg font-semibold text-ink-900">Review Your Check-in</h1>
+            <p className="text-sm text-ink-500">Confirm your responses before submitting to your care team.</p>
+            <div className="rounded-2xl border border-ink-200 bg-white p-4 space-y-2.5 text-sm">
+              <p><strong>Feeling:</strong> {form.feeling || "—"}</p>
+              <p>
+                <strong>Symptoms:</strong>{" "}
+                {form.symptoms.length
+                  ? form.symptoms.map((s) => `${s.name} (${s.severity || "unspecified"})`).join(", ")
+                  : "None reported"}
+              </p>
+              <p><strong>Duration:</strong> {form.duration || "—"}</p>
+              <p><strong>Medication Adherence:</strong> {form.adherence || "—"}</p>
+              {form.notes && <p><strong>Notes:</strong> {form.notes}</p>}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="mt-6">
@@ -334,9 +374,20 @@ export default function CheckIn() {
             {submitError}
           </p>
         )}
-        {currentStep === "notes" ? (
-          <Button size="lg" fullWidth onClick={handleSubmit}>
-            Analyze My Check-in
+        {currentStep === "review" ? (
+          <Button
+            size="lg"
+            fullWidth
+            onClick={() => {
+              try {
+                localStorage.removeItem(DRAFT_KEY);
+              } catch {
+                // ignore
+              }
+              handleSubmit();
+            }}
+          >
+            Submit &amp; Analyze Check-in
           </Button>
         ) : (
           <Button size="lg" fullWidth rightIcon={<ArrowRight size={16} />} disabled={!canProceed()} onClick={goNext}>

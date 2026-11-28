@@ -63,6 +63,7 @@ urlpatterns = [
     path("api/appointments/", include("apps.appointments.urls")),
     path("api/labtests/", include("apps.labtests.urls")),
     path("api/documents/", include("apps.documents.urls")),
+    path("api/medical-history/", include("apps.medical_history.urls")),
 
     # OpenAPI schema & docs
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),

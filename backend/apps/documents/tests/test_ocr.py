@@ -16,7 +16,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.core.test_utils import auth_headers, make_doctor
+from apps.core.test_utils import auth_headers, make_doctor, make_patient_user
 from apps.patients.models import Patient
 
 try:
@@ -46,7 +46,10 @@ def _render_lab_report_png() -> bytes:
 class RealImageOCRTests(APITestCase):
     def setUp(self):
         self.doctor = make_doctor()
-        self.patient = Patient.objects.create(doctor=self.doctor, full_name="OCR Test Patient")
+        self.patient_user = make_patient_user()
+        self.patient = Patient.objects.create(
+            doctor=self.doctor, user=self.patient_user, full_name="OCR Test Patient"
+        )
 
     def test_real_png_photo_of_lab_report_is_actually_ocrd_not_zero_findings(self):
         try:
@@ -62,13 +65,12 @@ class RealImageOCRTests(APITestCase):
         resp = self.client.post(
             reverse("document-list-create"),
             data={
-                "patient": self.patient.id,
                 "title": "Scanned Lab Report Photo",
                 "document_type": "LAB_REPORT",
                 "file": SimpleUploadedFile("scanned_lab_report.png", png_bytes, content_type="image/png"),
             },
             format="multipart",
-            **auth_headers(self.doctor),
+            **auth_headers(self.patient_user),
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
         self.assertEqual(resp.data["processing_status"], "processed")

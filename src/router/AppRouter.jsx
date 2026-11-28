@@ -27,6 +27,7 @@ const PatientHistory = lazy(() => import("../pages/patient/History"));
 const PatientQR = lazy(() => import("../pages/patient/QR"));
 const PatientProfilePage = lazy(() => import("../pages/patient/Profile"));
 const PatientLabResults = lazy(() => import("../pages/patient/LabResults"));
+const PatientDocuments = lazy(() => import("../pages/patient/Documents"));
 
 const ReceptionistLayout = lazy(() => import("../components/layout/ReceptionistLayout"));
 const ReceptionistLogin = lazy(() => import("../pages/receptionist/Login"));
@@ -150,6 +151,7 @@ export default function AppRouter() {
         <Route path="appointments" element={<PatientAppointments />} />
         <Route path="check-in" element={<CheckIn />} />
         <Route path="medicines" element={<Medicines />} />
+        <Route path="documents" element={<PatientDocuments />} />
         <Route path="labs" element={<PatientLabResults />} />
         <Route path="alerts" element={<PatientAlerts />} />
         <Route path="analytics" element={<PatientAnalytics />} />
