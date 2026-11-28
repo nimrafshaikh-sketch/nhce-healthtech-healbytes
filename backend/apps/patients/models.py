@@ -40,6 +40,12 @@ class Patient(TimeStampedModel):
     caretaker_phone_number = models.CharField(max_length=20, blank=True)
     caretaker_email = models.EmailField(blank=True)
 
+    # Extended patient demographics
+    blood_group = models.CharField(max_length=10, blank=True, help_text='e.g. "A+", "O-"')
+    emergency_contact_name = models.CharField(max_length=150, blank=True)
+    emergency_contact_phone = models.CharField(max_length=20, blank=True)
+    emergency_contact_relationship = models.CharField(max_length=100, blank=True)
+
     is_active = models.BooleanField(default=True)
 
     class Meta:

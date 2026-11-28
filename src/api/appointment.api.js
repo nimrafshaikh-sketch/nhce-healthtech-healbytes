@@ -33,6 +33,8 @@ function normalizeAppointment(raw) {
     doctorName: raw.doctor_name || raw.doctorName || "",
     reason: raw.reason || "Consultation",
     status: (raw.status || "SCHEDULED").toUpperCase(),
+    queueNumber: raw.queue_number ?? null,
+    checkedInAt: raw.checked_in_at ? new Date(raw.checked_in_at) : null,
     scheduledAt,
     timeLabel: raw.time || null,
     durationMinutes: raw.duration_minutes || raw.durationMinutes || 30,
@@ -104,5 +106,51 @@ export async function cancelAppointment(id) {
     return normalizeAppointment(appt);
   }
   const data = await apiFetch(ENDPOINTS.APPOINTMENT_CANCEL(id), { method: "POST" });
+  return normalizeAppointment(data);
+}
+
+export async function getAvailableDoctors() {
+  if (USE_MOCK) {
+    await mockDelay(200);
+    return [{ id: 1, first_name: "Sarah", last_name: "Chen", specialization: "Internal Medicine" }];
+  }
+  const data = await apiFetch("/auth/doctors/");
+  return Array.isArray(data) ? data : data.results || [];
+}
+
+export async function requestAppointment({ doctorId, scheduledAt, reason, durationMinutes = 30 }) {
+  if (USE_MOCK) {
+    await mockDelay(300);
+    const appt = {
+      id: `appt_${Date.now()}`,
+      doctor: doctorId,
+      scheduled_at: scheduledAt,
+      reason,
+      status: "REQUESTED",
+    };
+    mockAppointments = [appt, ...mockAppointments];
+    return normalizeAppointment(appt);
+  }
+  const data = await apiFetch(ENDPOINTS.APPOINTMENTS, {
+    method: "POST",
+    body: {
+      doctor: Number(doctorId),
+      scheduled_at: scheduledAt,
+      duration_minutes: Number(durationMinutes),
+      reason,
+    },
+  });
+  return normalizeAppointment(data);
+}
+
+export async function requestReschedule(id, scheduledAt) {
+  if (USE_MOCK) {
+    await mockDelay(300);
+    return { id, scheduledAt, status: "REQUESTED" };
+  }
+  const data = await apiFetch(`/appointments/${id}/request-reschedule/`, {
+    method: "POST",
+    body: { scheduled_at: scheduledAt },
+  });
   return normalizeAppointment(data);
 }

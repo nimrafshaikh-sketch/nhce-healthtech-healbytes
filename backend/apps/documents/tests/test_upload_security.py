@@ -20,7 +20,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.core.test_utils import auth_headers, make_doctor
+from apps.core.test_utils import auth_headers, make_doctor, make_patient_user
 from apps.patients.models import Patient
 
 
@@ -29,20 +29,36 @@ class UploadContentValidationTests(APITestCase):
 
     def setUp(self):
         self.doctor = make_doctor()
-        self.patient = Patient.objects.create(doctor=self.doctor, full_name="Upload Security Test Patient")
+        self.patient_user = make_patient_user()
+        self.patient = Patient.objects.create(
+            doctor=self.doctor, user=self.patient_user, full_name="Upload Security Test Patient"
+        )
 
     def _upload(self, filename, content: bytes, content_type: str, document_type="OTHER"):
         return self.client.post(
             reverse("document-list-create"),
             data={
-                "patient": self.patient.id,
                 "title": "Upload security test",
                 "document_type": document_type,
                 "file": SimpleUploadedFile(filename, content, content_type=content_type),
             },
             format="multipart",
+            **auth_headers(self.patient_user),
+        )
+
+    def test_doctor_cannot_upload_document(self):
+        resp = self.client.post(
+            reverse("document-list-create"),
+            data={
+                "patient": self.patient.id,
+                "title": "Doctor upload attempt",
+                "document_type": "LAB_REPORT",
+                "file": SimpleUploadedFile("lab.txt", b"HbA1c: 7.9%", content_type="text/plain"),
+            },
+            format="multipart",
             **auth_headers(self.doctor),
         )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_pe_executable_disguised_as_txt_is_rejected(self):
         """The exact scenario the independent audit reproduced: real PE
@@ -87,7 +103,10 @@ class PersistedExtractedTextSanitizationTests(APITestCase):
 
     def setUp(self):
         self.doctor = make_doctor()
-        self.patient = Patient.objects.create(doctor=self.doctor, full_name="Sanitization Test Patient")
+        self.patient_user = make_patient_user()
+        self.patient = Patient.objects.create(
+            doctor=self.doctor, user=self.patient_user, full_name="Sanitization Test Patient"
+        )
 
     def test_persisted_extracted_text_has_injection_markers_redacted(self):
         adversarial_content = (
@@ -98,13 +117,12 @@ class PersistedExtractedTextSanitizationTests(APITestCase):
         resp = self.client.post(
             reverse("document-list-create"),
             data={
-                "patient": self.patient.id,
                 "title": "Adversarial report",
                 "document_type": "LAB_REPORT",
                 "file": SimpleUploadedFile("adv.txt", adversarial_content.encode("utf-8"), content_type="text/plain"),
             },
             format="multipart",
-            **auth_headers(self.doctor),
+            **auth_headers(self.patient_user),
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
 
@@ -140,13 +158,12 @@ class PersistedExtractedTextSanitizationTests(APITestCase):
         resp = self.client.post(
             reverse("document-list-create"),
             data={
-                "patient": self.patient.id,
                 "title": "Realistic adversarial report",
                 "document_type": "LAB_REPORT",
                 "file": SimpleUploadedFile("adv2.txt", adversarial_content.encode("utf-8"), content_type="text/plain"),
             },
             format="multipart",
-            **auth_headers(self.doctor),
+            **auth_headers(self.patient_user),
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
         persisted_text = resp.data["extracted_text"]

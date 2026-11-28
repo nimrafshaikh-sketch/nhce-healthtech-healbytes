@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Check, CheckCircle2, Circle, Sun, Sunset, Moon, ClipboardCheck, Clock } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, Sun, Sunset, Moon, Clock, UploadCloud, CalendarDays, Pill, FileText, History } from "lucide-react";
 import Avatar from "../../components/ui/Avatar";
 import NotificationBell from "../../components/layout/NotificationBell";
 import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { formatDayLabel, formatDateTime, formatTime, isSameLocalDay } from "../../utils/dateUtils";
 import { getMedications } from "../../api/medication.api";
+import { getDocuments } from "../../api/documents.api";
+import { logMedicationDose } from "../../api/medicalHistory.api";
 import { getMyAppointments } from "../../api/appointment.api";
 import { USE_MOCK } from "../../api/client";
 
@@ -67,6 +69,7 @@ export default function PatientHome() {
   const { currentPatient, getMedicationsForPatient, getCheckinsForPatient, markMedicationStatus } = useData();
   const [liveMedications, setLiveMedications] = useState(null);
   const [upcomingAppointment, setUpcomingAppointment] = useState(null);
+  const [documents, setDocuments] = useState([]);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -78,11 +81,17 @@ export default function PatientHome() {
         })
         .catch(console.error);
 
+      getDocuments()
+        .then((docs) => {
+          if (active) setDocuments(Array.isArray(docs) ? docs : []);
+        })
+        .catch(() => {});
+
       getMyAppointments()
         .then((appts) => {
           if (!active) return;
           const upcoming = (appts || [])
-            .filter((a) => ["SCHEDULED", "CONFIRMED"].includes(a.status) && a.scheduledAt && a.scheduledAt > new Date())
+            .filter((a) => ["REQUESTED", "SCHEDULED", "CONFIRMED", "CHECKED_IN", "WAITING", "WITH_DOCTOR"].includes(a.status) && a.scheduledAt && a.scheduledAt > new Date(Date.now() - 3600 * 1000 * 6))
             .sort((a, b) => a.scheduledAt - b.scheduledAt)[0];
           setUpcomingAppointment(upcoming || null);
         })
@@ -111,6 +120,14 @@ export default function PatientHome() {
     });
     try {
       await markMedicationStatus(medicationId, newStatus);
+      if (!USE_MOCK) {
+        const todayStr = new Date().toISOString().split("T")[0];
+        await logMedicationDose({
+          medication: medicationId,
+          log_date: todayStr,
+          status: newStatus === "TAKEN" ? "taken" : "missed",
+        }).catch(() => {});
+      }
     } catch (err) {
       console.error("Error marking status in Home:", err);
     }
@@ -165,14 +182,23 @@ export default function PatientHome() {
   );
   const effectiveRiskLevel = patient.riskLevel || (patient.lastCheckIn ? "UNAVAILABLE" : "NONE");
   const status = STATUS_COPY[effectiveRiskLevel] || STATUS_COPY.NONE;
+  const pendingDocsCount = documents.filter((d) => d.extraction_status === "review_required").length;
+  const latestDoc = documents[0] || null;
 
   return (
     <div className="flex-1 px-5 pb-6 pt-8">
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-lg font-semibold text-ink-900">
-            {greeting()}, {displayName.split(" ")[0]} 👋
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="text-lg font-semibold text-ink-900">
+              {greeting()}, {displayName.split(" ")[0]} 👋
+            </p>
+            {patientId && (
+              <span className="rounded bg-brand-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-brand-800">
+                ID #{patientId}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-ink-500">Let's take care of your health today.</p>
         </div>
         <div className="flex items-center gap-2">
@@ -181,76 +207,103 @@ export default function PatientHome() {
         </div>
       </div>
 
-      <div className="mt-6 rounded-2xl border border-ink-300/15 bg-white p-5 shadow-card">
-        <p className="text-xs font-semibold uppercase tracking-wide text-ink-300">Your Health Status</p>
-        <p className="mt-1.5 text-lg font-semibold text-ink-900">{status.title}</p>
-        <span
-          className={`mt-2 inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${
-            RISK_TONE[effectiveRiskLevel] || RISK_TONE.NONE
-          }`}
+      {/* Quick Action Boxes: Upload Documents & Appointments */}
+      <div className="mt-4 space-y-3">
+        <button
+          type="button"
+          onClick={() => navigate("/patient/documents")}
+          className="flex w-full items-center gap-3.5 rounded-2xl border border-ink-300/15 bg-white p-4 text-left shadow-card transition hover:border-brand-300"
         >
-          {RISK_LABEL[effectiveRiskLevel] || RISK_LABEL.NONE}
-        </span>
-        <p className="mt-2 text-sm text-ink-600">{status.note}</p>
-        <p className="mt-3 text-xs text-ink-300">
-          Last check-in: {patient.lastCheckIn ? formatDateTime(patient.lastCheckIn) : "Not yet"}
-        </p>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+            <UploadCloud size={20} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-ink-900">Upload Medical Reports &amp; Prescriptions</p>
+            <p className="text-xs text-ink-500">Lab reports, prescriptions, scans — your doctor will review</p>
+          </div>
+          <ArrowRight size={16} className="shrink-0 text-ink-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/patient/appointments")}
+          className="flex w-full items-center gap-3.5 rounded-2xl border border-ink-300/15 bg-white p-4 text-left shadow-card transition hover:border-brand-300"
+        >
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+            <CalendarDays size={20} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <p className="text-sm font-semibold text-ink-900">Appointments</p>
+              {upcomingAppointment?.queueNumber != null && (
+                <span className="rounded-full bg-brand-700 px-2 py-0.5 text-[10px] font-bold text-white">
+                  Queue #{upcomingAppointment.queueNumber}
+                </span>
+              )}
+            </div>
+            {upcomingAppointment || (USE_MOCK && patient.nextFollowUp) ? (
+              <p className="truncate text-xs text-ink-500">
+                {upcomingAppointment
+                  ? `${upcomingAppointment.doctorName || "Doctor"} · ${formatDayLabel(upcomingAppointment.scheduledAt)} ${formatTime(upcomingAppointment.scheduledAt)} (${upcomingAppointment.status.replace(/_/g, " ")})`
+                  : `${patient.nextFollowUp.doctorName} · ${formatDayLabel(patient.nextFollowUp.date)}`}
+              </p>
+            ) : (
+              <p className="text-xs text-ink-500">No upcoming appointments · Tap to view all</p>
+            )}
+          </div>
+          <ArrowRight size={16} className="shrink-0 text-ink-400" />
+        </button>
       </div>
 
-      {(!checkedInToday && !patient.lastCheckIn && scheduledDoses.length === 0) ? (
-        <div className="mt-5 rounded-2xl border border-brand-200 bg-brand-50 p-5 shadow-sm text-center space-y-2">
-          <h3 className="text-base font-bold text-brand-900">Welcome to HealBytes</h3>
-          <p className="text-sm text-brand-700">Complete your first daily check-in to keep your care team updated.</p>
-          <button
-            onClick={() => navigate("/patient/check-in")}
-            className="mt-3 block w-full rounded-xl bg-brand-600 py-3 text-center text-sm font-bold text-white shadow hover:bg-brand-700 transition"
-          >
-            Start Check-in
-          </button>
-        </div>
-      ) : !checkedInToday ? (
+      {/* Pending Document Verification Indicator */}
+      {pendingDocsCount > 0 && (
         <button
-          onClick={() => navigate("/patient/check-in")}
-          className="mt-5 block w-full rounded-2xl bg-brand-700 p-5 text-left text-white shadow-raised transition hover:bg-brand-800"
+          type="button"
+          onClick={() => navigate("/patient/documents")}
+          className="mt-3 flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-xs text-amber-900"
         >
-          <p className="text-base font-semibold">How are you feeling today?</p>
-          <p className="mt-1 text-sm text-brand-100">A quick check-in helps your care team monitor your recovery.</p>
-          <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold">
-            Start Daily Check-in <ArrowRight size={15} />
+          <span className="flex items-center gap-2 font-medium">
+            <FileText size={15} className="text-amber-700" />
+            {pendingDocsCount} uploaded {pendingDocsCount === 1 ? "document" : "documents"} pending doctor verification
           </span>
+          <ArrowRight size={14} className="text-amber-700" />
         </button>
-      ) : null}
+      )}
 
-      <div className="mt-7">
+      {/* Quick Access */}
+      <div className="mt-4 grid grid-cols-3 gap-2.5">
+        {[
+          { label: "Book Visit", to: "/patient/appointments", icon: CalendarDays },
+          { label: "Medicines", to: "/patient/medicines", icon: Pill },
+          { label: "History", to: "/patient/history", icon: History },
+        ].map(({ label, to, icon: Icon }) => (
+          <button
+            key={to}
+            type="button"
+            onClick={() => navigate(to)}
+            className="flex flex-col items-center gap-1.5 rounded-2xl border border-ink-300/15 bg-white py-3 px-2 text-xs font-semibold text-ink-800 shadow-card transition hover:border-brand-300"
+          >
+            <Icon size={17} className="text-brand-700" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-6">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-semibold text-ink-900">Today's Schedule</h2>
+          <h2 className="text-sm font-semibold text-ink-900">Today&apos;s Medications</h2>
           <button
             type="button"
             onClick={() => navigate("/patient/medicines")}
             className="text-xs font-semibold text-brand-700 hover:text-brand-800"
           >
-            View all medications &rarr;
+            View all &rarr;
           </button>
         </div>
 
         <div className="space-y-2.5">
-          <div className="flex items-center gap-3 rounded-2xl border border-ink-300/15 bg-white p-3.5 shadow-card">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-canvas-soft text-ink-500">
-              <ClipboardCheck size={16} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-ink-900">Daily Health Check-in</p>
-              <p className="text-xs text-ink-500">{checkedInToday ? "Completed" : "Pending"}</p>
-            </div>
-            {checkedInToday ? (
-              <Check size={16} className="text-risk-low" />
-            ) : (
-              <Circle size={14} className="text-ink-300" />
-            )}
-          </div>
-
           {scheduledDoses.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-ink-200 bg-ink-50/50 p-6 text-center">
+            <div className="rounded-2xl border border-dashed border-ink-200 bg-white/60 p-5 text-center">
               <p className="text-sm font-medium text-ink-600">You have no active prescriptions.</p>
             </div>
           )}
@@ -307,40 +360,26 @@ export default function PatientHome() {
         </div>
       </div>
 
-      {(upcomingAppointment || (USE_MOCK && patient.nextFollowUp)) && (
-        <button
-          onClick={() => navigate("/patient/appointments")}
-          className="mt-7 block w-full rounded-2xl border border-ink-300/15 bg-white p-4 text-left shadow-card"
-        >
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-300">Next Follow-up</p>
-          <div className="mt-2 flex items-center justify-between">
-            <div>
-              <p className="text-sm font-semibold text-ink-900">
-                {upcomingAppointment ? upcomingAppointment.doctorName : patient.nextFollowUp.doctorName}
-              </p>
-              <p className="text-xs text-ink-500">
-                {upcomingAppointment ? upcomingAppointment.reason : patient.nextFollowUp.reason}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs font-medium text-ink-700">
-                {formatDayLabel(upcomingAppointment ? upcomingAppointment.scheduledAt : patient.nextFollowUp.date)}
-              </p>
-              <p className="text-xs text-ink-300">
-                {formatTime(upcomingAppointment ? upcomingAppointment.scheduledAt : patient.nextFollowUp.date)}
-              </p>
-            </div>
+      {/* Recent Medical Activity */}
+      {(checkins.length > 0 || latestDoc) && (
+        <div className="mt-6 rounded-2xl border border-ink-300/15 bg-white p-4 shadow-card space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-400">Recent Activity</h2>
+            <button type="button" onClick={() => navigate("/patient/history")} className="text-xs font-semibold text-brand-700 hover:underline">
+              Full History
+            </button>
           </div>
-        </button>
-      )}
-
-      {!USE_MOCK && (
-        <button
-          onClick={() => navigate("/patient/appointments")}
-          className="mt-3 block w-full text-center text-sm font-medium text-brand-700 hover:underline"
-        >
-          View all appointments
-        </button>
+          {latestDoc && (
+            <p className="text-xs text-ink-700">
+              <span className="font-semibold">Document:</span> {latestDoc.title} ({latestDoc.extraction_status?.replace(/_/g, " ") || latestDoc.processing_status})
+            </p>
+          )}
+          {checkins[0] && (
+            <p className="text-xs text-ink-700">
+              <span className="font-semibold">Check-in:</span> {formatDayLabel(checkins[0].date)} · Risk: {checkins[0].riskLevel || "Pending"}
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

@@ -5,6 +5,7 @@ import EmptyState from "../../components/ui/EmptyState";
 import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { getMedications } from "../../api/medication.api";
+import { logMedicationDose } from "../../api/medicalHistory.api";
 import { getPrescriptionsForPatient } from "../../api/prescription.api";
 import { USE_MOCK } from "../../api/client";
 import { parseDateInput } from "../../utils/dateUtils";
@@ -53,6 +54,14 @@ export default function Medicines() {
     });
     try {
       await markMedicationStatus(medicationId, status);
+      if (!USE_MOCK) {
+        const todayStr = new Date().toISOString().split("T")[0];
+        await logMedicationDose({
+          medication: medicationId,
+          log_date: todayStr,
+          status: status === "TAKEN" ? "taken" : "missed",
+        }).catch(() => {});
+      }
     } catch (e) {
       console.error("Error marking status:", e);
     }

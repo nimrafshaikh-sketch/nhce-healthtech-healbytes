@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Sparkles, Send, Bot, User, Wrench, AlertCircle, RefreshCw, CheckCircle2 } from "lucide-react";
+import { Sparkles, Send, Bot, User, Wrench, AlertCircle, RefreshCw, CheckCircle2, X } from "lucide-react";
 import { queryDoctorAgent } from "../../api/ai.api";
 import VoiceInputButton from "../ui/VoiceInputButton";
 import TextToSpeechButton from "../ui/TextToSpeechButton";
@@ -11,7 +11,7 @@ const QUICK_PROMPTS = [
   "What follow-ups or clinical actions are needed?",
 ];
 
-export default function DoctorAgentChat({ patientId: fixedPatientId, patientName: fixedPatientName, patients = [] }) {
+export default function DoctorAgentChat({ patientId: fixedPatientId, patientName: fixedPatientName, patients = [], onClose }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -143,17 +143,30 @@ export default function DoctorAgentChat({ patientId: fixedPatientId, patientName
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setMessages([]);
-            setError(null);
-          }}
-          title="Clear Chat"
-          className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 hover:text-white transition-colors"
-        >
-          <RefreshCw className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setMessages([]);
+              setError(null);
+            }}
+            title="Clear Chat"
+            className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 hover:text-white transition-colors"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Minimize Copilot"
+              aria-label="Close AI Clinical Copilot"
+              className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 hover:text-white transition-colors"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Messages Container */}

@@ -3,14 +3,15 @@ from rest_framework import generics, permissions, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from django.utils import timezone
 
 from apps.core.permissions import IsDoctor, IsDoctorOfPatient, IsPatient
 from apps.patients.models import Patient
 from apps.qr.models import QRAccessGrant
 
 from .intelligence import analyze_patient_medications
-from .models import Medication, MedicationReminderLog, Prescription
-from .serializers import MedicationReminderLogSerializer, MedicationSerializer, PrescriptionSerializer
+from .models import Medication, MedicationLog, MedicationReminderLog, Prescription
+from .serializers import MedicationLogSerializer, MedicationReminderLogSerializer, MedicationSerializer, PrescriptionSerializer
 
 
 @extend_schema_view(
@@ -219,3 +220,37 @@ class MedicationIntelligenceView(APIView):
             raise PermissionDenied("Non-clinical staff cannot access medication intelligence.")
 
         return Response(analyze_patient_medications(patient.id), status=status.HTTP_200_OK)
+
+
+@extend_schema(tags=["Medications"], summary="List or create per-dose medication adherence logs")
+class MedicationLogListCreateView(generics.ListCreateAPIView):
+    serializer_class = MedicationLogSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        if getattr(user, "is_patient", False):
+            return MedicationLog.objects.filter(patient__user=user).order_by("-log_date", "-scheduled_time")
+        if getattr(user, "is_doctor", False):
+            qs = MedicationLog.objects.filter(patient__doctor=user)
+            patient_id = self.request.query_params.get("patient")
+            if patient_id:
+                qs = qs.filter(patient_id=patient_id)
+            return qs.order_by("-log_date", "-scheduled_time")
+        return MedicationLog.objects.none()
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        if not getattr(user, "is_patient", False):
+            raise PermissionDenied("Only patients can log medication adherence.")
+        patient = user.patient_profile
+        serializer.save(patient=patient, confirmed_at=timezone.now())
+
+
+@extend_schema(tags=["Medications"], summary="Retrieve or update a specific medication adherence log")
+class MedicationLogDetailView(generics.RetrieveUpdateAPIView):
+    serializer_class = MedicationLogSerializer
+    permission_classes = [permissions.IsAuthenticated, IsPatient]
+
+    def get_queryset(self):
+        return MedicationLog.objects.filter(patient__user=self.request.user)

@@ -9,7 +9,6 @@ import EmptyState from "../../components/ui/EmptyState";
 import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { formatDayLabel, formatTime, formatRelativeTime, isSameLocalDay } from "../../utils/dateUtils";
-import DoctorAgentChat from "../../components/doctor/DoctorAgentChat";
 
 function greeting() {
   const h = new Date().getHours();
@@ -117,19 +116,6 @@ export default function DoctorDashboard() {
             ))}
           </div>
         </section>
-
-        {/* Central AI Clinical Copilot */}
-        {patients.length > 0 && (
-          <section>
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles size={16} className="text-amber-500" />
-                <h2 className="text-base font-semibold text-ink-900">AI Clinical Copilot & Patient Reasoning</h2>
-              </div>
-            </div>
-            <DoctorAgentChat patients={patients} />
-          </section>
-        )}
 
         {/* Assigned Patients Roster */}
         <section>

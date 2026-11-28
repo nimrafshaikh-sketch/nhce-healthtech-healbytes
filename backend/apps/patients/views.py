@@ -99,12 +99,12 @@ class MyPatientProfileView(generics.RetrieveAPIView):
 
 @extend_schema(
     tags=["Patients"],
-    summary="Receptionist: search patients by phone number, or by name + date of birth",
-    description="Requires either `phone_number`, or both `name` and `date_of_birth` - "
-                 "there is no unfiltered listing, to avoid enumerating the full patient roster. "
-                 "Cross-doctor (reception serves the whole clinic). Excludes medical_notes.",
+    summary="Receptionist: search patients by ID, phone number, full name, or name + date of birth",
+    description="Requires `patient_id`, `phone_number`, `full_name`, or both `name` and `date_of_birth`.",
     parameters=[
+        OpenApiParameter("patient_id", int, required=False),
         OpenApiParameter("phone_number", str, required=False),
+        OpenApiParameter("full_name", str, required=False),
         OpenApiParameter("name", str, required=False),
         OpenApiParameter("date_of_birth", str, required=False, description="YYYY-MM-DD"),
     ],
@@ -115,16 +115,24 @@ class PatientSearchView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated, IsReceptionist]
 
     def get_queryset(self):
+        patient_id = self.request.query_params.get("patient_id", "").strip()
         phone_number = self.request.query_params.get("phone_number", "").strip()
+        full_name = self.request.query_params.get("full_name", "").strip()
         name = self.request.query_params.get("name", "").strip()
         date_of_birth = self.request.query_params.get("date_of_birth", "").strip()
 
+        if patient_id:
+            if not patient_id.isdigit():
+                return Patient.objects.none()
+            return Patient.objects.filter(pk=int(patient_id))
         if phone_number:
             return Patient.objects.filter(phone_number__icontains=phone_number)
+        if full_name:
+            return Patient.objects.filter(full_name__iexact=full_name)
         if name and date_of_birth:
             return Patient.objects.filter(full_name__icontains=name, date_of_birth=date_of_birth)
         raise ValidationError(
-            "Provide either 'phone_number', or both 'name' and 'date_of_birth' to search."
+            "Provide 'patient_id', 'phone_number', 'full_name', or both 'name' and 'date_of_birth' to search."
         )
 
 
