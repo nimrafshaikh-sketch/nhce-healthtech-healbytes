@@ -154,3 +154,18 @@ export async function requestReschedule(id, scheduledAt) {
   });
   return normalizeAppointment(data);
 }
+
+export async function updateAppointmentStatus(id, status) {
+  const normalized = String(status).toLowerCase();
+  if (USE_MOCK) {
+    await mockDelay(300);
+    const appt = mockAppointments.find((a) => String(a.id) === String(id));
+    if (appt) appt.status = String(status).toUpperCase();
+    return normalizeAppointment(appt || { id, status: String(status).toUpperCase() });
+  }
+  const data = await apiFetch(`/appointments/${id}/`, {
+    method: "PATCH",
+    body: { status: normalized },
+  });
+  return normalizeAppointment(data);
+}

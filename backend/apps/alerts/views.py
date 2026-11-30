@@ -1,6 +1,7 @@
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -10,13 +11,20 @@ from .models import Alert
 from .serializers import AlertSerializer
 
 
-@extend_schema(tags=["Alerts"], summary="List alerts for the logged-in doctor's patients")
+@extend_schema(tags=["Alerts"], summary="List alerts (Doctor: assigned patients, Patient: own alerts)")
 class AlertListView(generics.ListAPIView):
     serializer_class = AlertSerializer
-    permission_classes = [permissions.IsAuthenticated, IsDoctor]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        qs = Alert.objects.filter(patient__doctor=self.request.user).select_related("patient")
+        user = self.request.user
+        if getattr(user, "is_doctor", False):
+            qs = Alert.objects.filter(patient__doctor=user).select_related("patient")
+        elif getattr(user, "is_patient", False):
+            qs = Alert.objects.filter(patient__user=user).select_related("patient")
+        else:
+            raise PermissionDenied("You do not have permission to view clinical alerts.")
+
         status_param = self.request.query_params.get("status")
         if status_param:
             qs = qs.filter(status=status_param)

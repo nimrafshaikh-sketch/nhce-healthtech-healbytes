@@ -139,3 +139,19 @@ export async function getMyAISummary() {
   }
   return apiFetch(ENDPOINTS.AI_SUMMARY_PATIENT);
 }
+
+export async function getMyTimeline() {
+  if (USE_MOCK) {
+    await mockDelay(250);
+    return { events: [] };
+  }
+  return apiFetch("/analytics/me/timeline/");
+}
+
+export async function getMyAnalytics() {
+  if (USE_MOCK) {
+    await mockDelay(250);
+    return null;
+  }
+  return apiFetch("/analytics/me/");
+}

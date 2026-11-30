@@ -145,8 +145,44 @@ class LabTestResultReviewView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsDoctor]
 
     def post(self, request, pk):
-        result = get_object_or_404(LabTestResult, pk=pk, request__patient__doctor=request.user)
-        result.reviewed_by = request.user
-        result.reviewed_at = timezone.now()
-        result.save(update_fields=["reviewed_by", "reviewed_at"])
+        from django.db import transaction
+        from apps.notifications.models import Notification
+        from apps.notifications.services import create_notification
+
+        result = get_object_or_404(
+            LabTestResult.objects.select_related("request", "request__patient", "request__patient__user"),
+            pk=pk,
+            request__patient__doctor=request.user,
+        )
+        with transaction.atomic():
+            if not result.reviewed_at:
+                result.reviewed_by = request.user
+                result.reviewed_at = timezone.now()
+                result.save(update_fields=["reviewed_by", "reviewed_at"])
+
+            patient_user = result.request.patient.user
+            if patient_user:
+                already_notified = Notification.objects.filter(
+                    user=patient_user,
+                    notification_type=Notification.NotificationType.LAB_RESULT_READY,
+                    related_object_type="lab_test_result",
+                    related_object_id=result.id,
+                ).exists()
+                if not already_notified:
+                    test_display = (
+                        result.request.get_test_name_display()
+                        if hasattr(result.request, "get_test_name_display")
+                        else str(result.request.test_name)
+                    )
+                    doc_name = request.user.get_full_name() or request.user.last_name or "Your doctor"
+                    transaction.on_commit(
+                        lambda: create_notification(
+                            user=patient_user,
+                            notification_type=Notification.NotificationType.LAB_RESULT_READY,
+                            title=f"Lab Result Released: {test_display}",
+                            body=f"Dr. {doc_name} has reviewed and released your {test_display} lab result. View it in Lab Results.",
+                            related_object_type="lab_test_result",
+                            related_object_id=result.id,
+                        )
+                    )
         return Response(LabTestResultSerializer(result).data)

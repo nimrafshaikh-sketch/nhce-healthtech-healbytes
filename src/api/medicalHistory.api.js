@@ -59,3 +59,36 @@ export async function logMedicationDose(data) {
   });
 }
 
+export async function createMedicalHistory(data) {
+  if (USE_MOCK) {
+    await mockDelay(250);
+    return { id: Date.now(), recorded_at: new Date().toISOString(), ...data };
+  }
+  return apiFetch("/medical-history/", {
+    method: "POST",
+    body: data,
+  });
+}
+
+export async function createCancerDiagnosis(data) {
+  if (USE_MOCK) {
+    await mockDelay(250);
+    return { id: Date.now(), created_at: new Date().toISOString(), ...data };
+  }
+  return apiFetch("/medical-history/cancer/", {
+    method: "POST",
+    body: data,
+  });
+}
+
+export async function createGeneticTest(data) {
+  if (USE_MOCK) {
+    await mockDelay(250);
+    return { id: Date.now(), created_at: new Date().toISOString(), ...data };
+  }
+  return apiFetch("/medical-history/genetic/", {
+    method: "POST",
+    body: data,
+  });
+}
+

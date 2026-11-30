@@ -7,6 +7,8 @@ contract only. No risk-scoring, ML, or backend logic lives here.
 from fastapi import FastAPI
 
 from app.agents.doctor_routes import router as doctor_agent_router
+from app.agents.document_routes import router as document_ai_router
+from app.agents.patient_routes import router as patient_agent_router
 from app.agents.receptionist_routes import router as receptionist_agent_router
 from app.agents.routes import router as agents_router
 from app.api.routes import router
@@ -48,3 +50,7 @@ app.include_router(agents_router, prefix=settings.api_prefix)
 app.include_router(doctor_agent_router, prefix=settings.api_prefix)
 # Receptionist Agent (Front-desk assistance & appointment coordination).
 app.include_router(receptionist_agent_router, prefix=settings.api_prefix)
+# Patient Care Assistant Agent (Read-only patient self-service).
+app.include_router(patient_agent_router, prefix=settings.api_prefix)
+# Clinical Document Summarizer.
+app.include_router(document_ai_router, prefix=settings.api_prefix)

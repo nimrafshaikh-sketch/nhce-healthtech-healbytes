@@ -4,9 +4,9 @@ import { createPatient as createPatientApi, getPatients as getPatientsApi, getMy
 import { redeemInvitation as redeemInvitationApi, generateInvitation as generateInvitationApi } from "../api/invitation.api";
 import { submitCheckin as submitCheckinApi, getCheckins as getCheckinsApi, waitForCheckinResult } from "../api/checkin.api";
 import { analyzeCheckinAI } from "../api/ai.api";
-import { resolveAlert as resolveAlertApi, getAlerts as getAlertsApi } from "../api/alerts.api";
+import { resolveAlert as resolveAlertApi, acknowledgeAlert as acknowledgeAlertApi, getAlerts as getAlertsApi } from "../api/alerts.api";
 import { addMedication as addMedicationApi, markMedicationStatus as markMedicationStatusApi, getMedications as getMedicationsApi } from "../api/medication.api";
-import { getMyAppointments } from "../api/appointment.api";
+import { getMyAppointments, updateAppointmentStatus as updateAppointmentStatusApi } from "../api/appointment.api";
 import { generateId } from "../utils/id";
 import { DATA_STORAGE_KEY, USE_MOCK } from "../api/client";
 import { useAuth } from "./AuthContext";
@@ -107,11 +107,29 @@ function reducer(state, action) {
     }
     case "ADD_ALERT":
       return { ...state, alerts: [action.payload, ...state.alerts] };
+    case "ACKNOWLEDGE_ALERT":
+      return {
+        ...state,
+        alerts: state.alerts.map((a) =>
+          String(a.id) === String(action.payload.id)
+            ? { ...a, rawStatus: "acknowledged", acknowledgedAt: action.payload.acknowledgedAt || new Date().toISOString() }
+            : a
+        ),
+      };
     case "RESOLVE_ALERT":
       return {
         ...state,
         alerts: state.alerts.map((a) =>
-          String(a.id) === String(action.payload.id) ? { ...a, status: "RESOLVED" } : a
+          String(a.id) === String(action.payload.id)
+            ? { ...a, status: "RESOLVED", rawStatus: "resolved" }
+            : a
+        ),
+      };
+    case "UPDATE_APPOINTMENT":
+      return {
+        ...state,
+        appointments: state.appointments.map((a) =>
+          String(a.id) === String(action.payload.id) ? { ...a, ...action.payload.changes } : a
         ),
       };
     case "ADD_MEDICATION":
@@ -176,9 +194,15 @@ export function DataProvider({ children }) {
     };
   }, []);
 
+  const [loading, setLoading] = React.useState(false);
+  const [dataError, setDataError] = React.useState(null);
+
   const loadLiveData = useCallback(async () => {
     if (USE_MOCK || !ready || !isAuthenticated) return;
-    if (role === "DOCTOR") {
+    setLoading(true);
+    setDataError(null);
+    try {
+      if (role === "DOCTOR") {
       const [patientsRes, medsRes, checkinsRes, alertsRes, apptsRes] = await Promise.allSettled([
         getPatientsApi(),
         getMedicationsApi(),
@@ -228,6 +252,9 @@ export function DataProvider({ children }) {
       if (apptsRes.status === "fulfilled" && Array.isArray(apptsRes.value)) {
         dispatch({ type: "SET_APPOINTMENTS", payload: apptsRes.value });
       }
+      if ([patientsRes, medsRes, checkinsRes, alertsRes, apptsRes].every((r) => r.status === "rejected")) {
+        setDataError("Could not load clinical workspace data from the server.");
+      }
     } else if (role === "PATIENT") {
       const [meRes, medsRes, checkinsRes, apptsRes] = await Promise.allSettled([
         getMyPatientProfile(),
@@ -259,6 +286,11 @@ export function DataProvider({ children }) {
       }
     } else {
       dispatch({ type: "SYNC_STATE", payload: emptyState });
+    }
+    } catch (err) {
+      setDataError(err?.message || "Failed to refresh clinical data.");
+    } finally {
+      setLoading(false);
     }
   }, [isAuthenticated, role, ready]);
 
@@ -361,9 +393,28 @@ export function DataProvider({ children }) {
     [state.patients]
   );
 
+  const acknowledgeAlert = useCallback(async (alertId) => {
+    const res = await acknowledgeAlertApi(alertId);
+    dispatch({
+      type: "ACKNOWLEDGE_ALERT",
+      payload: { id: alertId, acknowledgedAt: res?.acknowledged_at || new Date().toISOString() },
+    });
+    return res;
+  }, []);
+
   const resolveAlert = useCallback(async (alertId) => {
-    await resolveAlertApi(alertId);
+    const res = await resolveAlertApi(alertId);
     dispatch({ type: "RESOLVE_ALERT", payload: { id: alertId } });
+    return res;
+  }, []);
+
+  const updateAppointmentStatus = useCallback(async (appointmentId, nextStatus) => {
+    const updated = await updateAppointmentStatusApi(appointmentId, nextStatus);
+    dispatch({
+      type: "UPDATE_APPOINTMENT",
+      payload: { id: appointmentId, changes: updated || { status: String(nextStatus).toUpperCase() } },
+    });
+    return updated;
   }, []);
 
   // Local-only update for lightweight demo actions (e.g. scheduling a
@@ -438,6 +489,8 @@ export function DataProvider({ children }) {
 
   const value = {
     ...state,
+    loading,
+    dataError,
     currentPatient,
     addPatient,
     refreshData: loadLiveData,
@@ -445,7 +498,9 @@ export function DataProvider({ children }) {
     verifyInvitationCode: redeemInvitationCode,
     regenerateInvitation,
     submitCheckin,
+    acknowledgeAlert,
     resolveAlert,
+    updateAppointmentStatus,
     updatePatient,
     addMedication,
     markMedicationStatus,

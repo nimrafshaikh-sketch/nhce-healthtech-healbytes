@@ -53,6 +53,9 @@ class MedicationLogSerializer(serializers.ModelSerializer):
             "created_at", "updated_at",
         ]
         read_only_fields = ["id", "patient", "created_at", "updated_at"]
+        # Uniqueness per (medication, log_date, scheduled_time) is enforced in
+        # the DB and handled idempotently via update_or_create in the view.
+        validators = []
 
 
 class PrescriptionSerializer(serializers.ModelSerializer):

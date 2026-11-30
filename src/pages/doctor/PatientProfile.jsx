@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Plus,
@@ -38,20 +38,28 @@ import { getPrescriptionsForPatient } from "../../api/prescription.api";
 import { createAppointment } from "../../api/appointment.api";
 import { useAuth } from "../../context/AuthContext";
 import DoctorAgentChat from "../../components/doctor/DoctorAgentChat";
+import {
+  MedicalHistoryFormModal,
+  CancerDiagnosisFormModal,
+  GeneticTestFormModal,
+} from "../../components/doctor/StructuredRecordModals";
+import DocumentSummaryModal from "../../components/patient/DocumentSummaryModal";
 
-const TABS = ["Overview", "History", "Cancer Info", "Genetic Tests", "AI Copilot", "Documents", "Check-ins", "Medications", "Prescriptions", "Labs"];
+const TABS = ["Overview", "Appointments", "History", "Cancer Info", "Genetic Tests", "AI Copilot", "Documents", "Check-ins", "Medications", "Prescriptions", "Labs"];
 
 export default function PatientProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const {
+    appointments = [],
     getPatientById,
     getCheckinsForPatient,
     getMedicationsForPatient,
     addMedication,
     markMedicationStatus,
-    updatePatient,
+    updateAppointmentStatus,
     refreshData,
   } = useData();
 
@@ -67,11 +75,28 @@ export default function PatientProfile() {
   const [liveMedications, setLiveMedications] = useState(null);
   const medications = liveMedications !== null ? liveMedications : getMedicationsForPatient(effectiveId) || [];
 
-  const [tab, setTab] = useState("Overview");
+  const [tab, setTab] = useState(() => {
+    const requested = searchParams.get("tab");
+    return requested && TABS.includes(requested) ? requested : "Overview";
+  });
+  const [actionError, setActionError] = useState(null);
+  const [apptBusyId, setApptBusyId] = useState(null);
+  const [apptError, setApptError] = useState(null);
+
+  useEffect(() => {
+    const requested = searchParams.get("tab");
+    if (requested && TABS.includes(requested)) {
+      setTab(requested);
+    }
+  }, [searchParams]);
   const [medModalOpen, setMedModalOpen] = useState(false);
   const [editingMedication, setEditingMedication] = useState(null);
   const [labModalOpen, setLabModalOpen] = useState(false);
   const [verifyPrescriptionDoc, setVerifyPrescriptionDoc] = useState(null);
+  const [summaryDoc, setSummaryDoc] = useState(null);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [cancerModalOpen, setCancerModalOpen] = useState(false);
+  const [geneticModalOpen, setGeneticModalOpen] = useState(false);
   const [medicalRecords, setMedicalRecords] = useState({ medical_history: [], cancer_diagnoses: [], genetic_tests: [] });
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const [followUpForm, setFollowUpForm] = useState({ date: "", time: "10:30", reason: "" });
@@ -170,13 +195,8 @@ export default function PatientProfile() {
     }
   }, [effectiveId]);
 
-  useEffect(() => {
-    if (effectiveId) {
-      fetchSummary();
-      fetchHistory();
-      fetchDocList();
-      fetchPrescriptionsAndLabs();
-      fetchMedications();
+  const fetchMedicalRecords = useCallback(() => {
+    if (effectiveId && effectiveId !== "undefined") {
       getPatientMedicalRecords(effectiveId)
         .then((data) => {
           if (data) {
@@ -189,7 +209,18 @@ export default function PatientProfile() {
         })
         .catch((err) => console.error("Error fetching medical records:", err));
     }
-  }, [effectiveId, fetchSummary, fetchHistory, fetchDocList, fetchPrescriptionsAndLabs, fetchMedications]);
+  }, [effectiveId]);
+
+  useEffect(() => {
+    if (effectiveId) {
+      fetchSummary();
+      fetchHistory();
+      fetchDocList();
+      fetchPrescriptionsAndLabs();
+      fetchMedications();
+      fetchMedicalRecords();
+    }
+  }, [effectiveId, fetchSummary, fetchHistory, fetchDocList, fetchPrescriptionsAndLabs, fetchMedications, fetchMedicalRecords]);
 
   if (patientLoading || (!patient && !fetchAttempted)) {
     return (
@@ -228,15 +259,6 @@ export default function PatientProfile() {
     const date = new Date(`${followUpForm.date}T${followUpForm.time || "10:00"}`);
     const reason = followUpForm.reason || "Follow-up review";
 
-    // Local echo for instant UI feedback on this page's own "Next
-    // Follow-up" display, plus the real, backend-persisted Appointment
-    // (previously this was ONLY the local dispatch below - the appointment
-    // never existed server-side, so it never showed up on the receptionist
-    // dashboard or the patient's own appointments list).
-    updatePatient(patient.id, {
-      nextFollowUp: { doctorName: user?.name || "Doctor", date, reason },
-    });
-
     setFollowUpSaving(true);
     setFollowUpError(null);
     try {
@@ -246,6 +268,7 @@ export default function PatientProfile() {
         scheduledAt: date.toISOString(),
         reason,
       });
+      await refreshData?.();
       setFollowUpOpen(false);
       setFollowUpForm({ date: "", time: "10:30", reason: "" });
     } catch (err) {
@@ -256,14 +279,42 @@ export default function PatientProfile() {
   }
 
   async function handleOrderLab({ testName, priority, notes }) {
-    await orderLabTest({ patientId: patient.id, testName, priority, notes });
-    fetchSummary();
-    fetchPrescriptionsAndLabs();
+    setActionError(null);
+    try {
+      await orderLabTest({ patientId: patient.id, testName, priority, notes });
+      fetchSummary();
+      fetchPrescriptionsAndLabs();
+    } catch (err) {
+      setActionError(err?.message || "Could not order lab test.");
+    }
   }
 
   async function handleReviewLabResult(resultId) {
-    await reviewLabResult(resultId);
-    fetchPrescriptionsAndLabs();
+    setActionError(null);
+    try {
+      await reviewLabResult(resultId);
+      fetchPrescriptionsAndLabs();
+    } catch (err) {
+      setActionError(err?.message || "Could not mark lab result as reviewed.");
+    }
+  }
+
+  async function handleAppointmentTransition(apptId, nextStatus) {
+    if (apptBusyId) return;
+    if (nextStatus === "CANCELLED") {
+      const confirmed = window.confirm("Cancel this appointment? The patient will see the cancelled status.");
+      if (!confirmed) return;
+    }
+    setApptBusyId(apptId);
+    setApptError(null);
+    try {
+      await updateAppointmentStatus(apptId, nextStatus);
+      await refreshData?.();
+    } catch (err) {
+      setApptError(err?.message || "Could not update appointment status.");
+    } finally {
+      setApptBusyId(null);
+    }
   }
 
   function handlePrescriptionVerified() {
@@ -333,6 +384,137 @@ export default function PatientProfile() {
         </div>
 
         <div className="mt-6">
+          {actionError && (
+            <div role="alert" className="mb-4 rounded-xl border border-risk-high/30 bg-risk-high-bg px-4 py-3 text-sm text-risk-high">
+              {actionError}
+            </div>
+          )}
+
+          {tab === "Appointments" && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-ink-900">Patient Appointments</h2>
+                <Button size="sm" leftIcon={<CalendarPlus size={14} />} onClick={() => setFollowUpOpen(true)}>
+                  Schedule Follow-up
+                </Button>
+              </div>
+
+              {apptError && (
+                <div role="alert" className="rounded-xl border border-risk-high/30 bg-risk-high-bg px-4 py-3 text-sm text-risk-high">
+                  {apptError}
+                </div>
+              )}
+
+              {(() => {
+                const patientAppts = [...appointments]
+                  .filter((a) => String(a.patientId || a.patient) === String(effectiveId))
+                  .sort((a, b) => new Date(b.scheduledAt || 0) - new Date(a.scheduledAt || 0));
+
+                if (!patientAppts.length) {
+                  return (
+                    <EmptyState
+                      title="No appointments recorded"
+                      description="Appointments booked by reception or follow-ups scheduled here will appear."
+                      action={
+                        <Button size="sm" onClick={() => setFollowUpOpen(true)}>
+                          Schedule Follow-up
+                        </Button>
+                      }
+                    />
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {patientAppts.map((a) => {
+                      const st = String(a.status || "SCHEDULED").toUpperCase();
+                      const canStart = ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "WAITING"].includes(st);
+                      const canComplete = ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "WAITING", "WITH_DOCTOR"].includes(st);
+                      const canCancel = !["COMPLETED", "CANCELLED", "REJECTED", "NO_SHOW"].includes(st);
+                      const isBusy = apptBusyId === a.id;
+
+                      return (
+                        <div key={a.id} className="rounded-2xl border border-ink-300/15 bg-white p-4 shadow-card space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-sm font-semibold text-ink-900">
+                                  {a.reason || "Clinical Consultation"}
+                                </p>
+                                <Badge
+                                  tone={
+                                    st === "COMPLETED"
+                                      ? "success"
+                                      : st === "CANCELLED" || st === "REJECTED"
+                                      ? "error"
+                                      : st === "WITH_DOCTOR"
+                                      ? "brand"
+                                      : "warning"
+                                  }
+                                  size="sm"
+                                >
+                                  {st.replace(/_/g, " ")}
+                                </Badge>
+                                {a.queueNumber != null && (
+                                  <span className="rounded-full bg-brand-700 px-2 py-0.5 text-[10px] font-bold text-white">
+                                    Queue #{a.queueNumber}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 text-xs text-ink-500">
+                                {a.scheduledAt ? `${formatDayLabel(a.scheduledAt)} · ${formatTime(a.scheduledAt)}` : "Date TBD"}
+                                {a.doctorName ? ` · Dr. ${a.doctorName}` : ""}
+                              </p>
+                              {a.notes && <p className="mt-1 text-xs text-ink-600">{a.notes}</p>}
+                            </div>
+                          </div>
+
+                          {(canStart || canComplete || canCancel) && (
+                            <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 pt-2.5">
+                              {canStart && (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={isBusy}
+                                  disabled={Boolean(apptBusyId)}
+                                  onClick={() => handleAppointmentTransition(a.id, "WITH_DOCTOR")}
+                                >
+                                  Start Consultation
+                                </Button>
+                              )}
+                              {canComplete && (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  loading={isBusy}
+                                  disabled={Boolean(apptBusyId)}
+                                  onClick={() => handleAppointmentTransition(a.id, "COMPLETED")}
+                                >
+                                  Complete Consultation
+                                </Button>
+                              )}
+                              {canCancel && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  loading={isBusy}
+                                  disabled={Boolean(apptBusyId)}
+                                  onClick={() => handleAppointmentTransition(a.id, "CANCELLED")}
+                                >
+                                  Cancel
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
           {tab === "Overview" && (
             <div className="grid gap-6 lg:grid-cols-3">
               <div className="rounded-2xl border border-ink-300/15 bg-white p-6 shadow-card lg:col-span-2">
@@ -411,14 +593,54 @@ export default function PatientProfile() {
 
           {tab === "History" && (
             <div className="space-y-6">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-semibold text-ink-900">Longitudinal Clinical History</h2>
                   <p className="text-xs text-ink-500">
                     Chronological timeline of past visits, diagnosing doctors, and documented conditions.
                   </p>
                 </div>
+                <Button size="sm" leftIcon={<Plus size={14} />} onClick={() => setHistoryModalOpen(true)}>
+                  Add Medical History
+                </Button>
               </div>
+
+              {medicalRecords.medical_history.length > 0 && (
+                <div className="rounded-2xl border border-ink-300/15 bg-white p-6 shadow-card space-y-4">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-ink-500">
+                    Structured Medical History ({medicalRecords.medical_history.length})
+                  </h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {medicalRecords.medical_history.map((h) => (
+                      <div key={h.id} className="rounded-xl border border-ink-100 bg-canvas-soft p-4 space-y-1.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <h4 className="text-sm font-semibold text-ink-900">{h.diagnosis || "Medical Record"}</h4>
+                          {h.recorded_at && (
+                            <span className="text-ink-400">{new Date(h.recorded_at).toLocaleDateString()}</span>
+                          )}
+                        </div>
+                        {h.treatment && <p className="text-ink-700"><strong>Treatment:</strong> {h.treatment}</p>}
+                        {Array.isArray(h.symptoms) && h.symptoms.length > 0 && (
+                          <p className="text-ink-700"><strong>Symptoms:</strong> {h.symptoms.join(", ")}</p>
+                        )}
+                        {Array.isArray(h.allergies) && h.allergies.length > 0 && (
+                          <p className="text-ink-700"><strong>Allergies:</strong> {h.allergies.join(", ")}</p>
+                        )}
+                        {Array.isArray(h.surgery_history) && h.surgery_history.length > 0 && (
+                          <p className="text-ink-700">
+                            <strong>Surgeries:</strong>{" "}
+                            {h.surgery_history.map((s) => (typeof s === "string" ? s : s.name || "")).filter(Boolean).join(", ")}
+                          </p>
+                        )}
+                        {h.notes && <p className="text-ink-600">{h.notes}</p>}
+                        <p className="text-ink-400 pt-1">
+                          Recorded by: {h.recorded_by_name ? `Dr. ${h.recorded_by_name}` : "Clinician"}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {historyLoading ? (
                 <div className="flex justify-center p-12">
@@ -478,16 +700,26 @@ export default function PatientProfile() {
 
           {tab === "Cancer Info" && (
             <div className="space-y-4">
-              <div>
-                <h2 className="text-base font-semibold text-ink-900">Oncology &amp; Cancer Diagnosis Records</h2>
-                <p className="text-xs text-ink-500">
-                  Optional cancer staging, histopathology, biopsy, and tumour records for this patient.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-ink-900">Oncology &amp; Cancer Diagnosis Records</h2>
+                  <p className="text-xs text-ink-500">
+                    Optional cancer staging, histopathology, biopsy, and tumour records for this patient.
+                  </p>
+                </div>
+                <Button size="sm" leftIcon={<Plus size={14} />} onClick={() => setCancerModalOpen(true)}>
+                  Add Cancer Diagnosis
+                </Button>
               </div>
               {medicalRecords.cancer_diagnoses.length === 0 ? (
                 <EmptyState
                   title="No cancer diagnosis recorded"
                   description="Cancer-specific fields are optional and only populated when applicable."
+                  action={
+                    <Button size="sm" leftIcon={<Plus size={14} />} onClick={() => setCancerModalOpen(true)}>
+                      Add Cancer Diagnosis
+                    </Button>
+                  }
                 />
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -506,8 +738,14 @@ export default function PatientProfile() {
                       {c.biopsy_findings && <p className="text-ink-700"><strong>Biopsy:</strong> {c.biopsy_findings}</p>}
                       {c.has_metastasis && (
                         <p className="text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg">
-                          <strong>Metastasis:</strong> {c.metastasis_sites || "Present"}
+                          <strong>Metastasis:</strong>{" "}
+                          {Array.isArray(c.metastasis_sites) && c.metastasis_sites.length > 0
+                            ? c.metastasis_sites.join(", ")
+                            : "Present"}
                         </p>
+                      )}
+                      {c.recorded_by_name && (
+                        <p className="text-ink-400">Recorded by: Dr. {c.recorded_by_name}</p>
                       )}
                     </div>
                   ))}
@@ -518,20 +756,34 @@ export default function PatientProfile() {
 
           {tab === "Genetic Tests" && (
             <div className="space-y-4">
-              <div>
-                <h2 className="text-base font-semibold text-ink-900">Genetic &amp; Genomic Test Records</h2>
-                <p className="text-xs text-ink-500">
-                  Germline and somatic variant findings linked to patient-uploaded genetic reports.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-ink-900">Genetic &amp; Genomic Test Records</h2>
+                  <p className="text-xs text-ink-500">
+                    Germline and somatic variant findings linked to patient-uploaded genetic reports.
+                  </p>
+                </div>
+                <Button size="sm" leftIcon={<Plus size={14} />} onClick={() => setGeneticModalOpen(true)}>
+                  Add Genetic Test
+                </Button>
               </div>
               {medicalRecords.genetic_tests.length === 0 ? (
                 <EmptyState
                   title="No genetic test records"
                   description="Genetic testing details are optional and appear here when available."
+                  action={
+                    <Button size="sm" leftIcon={<Plus size={14} />} onClick={() => setGeneticModalOpen(true)}>
+                      Add Genetic Test
+                    </Button>
+                  }
                 />
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
-                  {medicalRecords.genetic_tests.map((g) => (
+                  {medicalRecords.genetic_tests.map((g) => {
+                    const linkedDoc = g.source_document
+                      ? documents.find((d) => String(d.id) === String(g.source_document))
+                      : null;
+                    return (
                     <div key={g.id} className="rounded-2xl border border-ink-300/15 bg-white p-5 shadow-card space-y-2 text-xs">
                       <h3 className="text-sm font-bold text-ink-900">
                         {g.test_name} {g.gene_name ? `(${g.gene_name})` : ""}
@@ -543,8 +795,17 @@ export default function PatientProfile() {
                         {g.testing_date && <p><strong>Test Date:</strong> {new Date(g.testing_date).toLocaleDateString()}</p>}
                       </div>
                       {g.test_result && <p className="text-ink-700 pt-1"><strong>Result:</strong> {g.test_result}</p>}
+                      {linkedDoc && (
+                        <p className="text-brand-700">
+                          <strong>Source Report:</strong> {linkedDoc.title}
+                        </p>
+                      )}
+                      {g.recorded_by_name && (
+                        <p className="text-ink-400">Recorded by: Dr. {g.recorded_by_name}</p>
+                      )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -646,16 +907,27 @@ export default function PatientProfile() {
                         </div>
 
                         {/* Actions */}
-                        <div className="pt-2 border-t border-ink-100 flex items-center justify-between gap-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="text-xs"
-                            onClick={() => window.open(getDocumentViewUrl(doc.id), "_blank")}
-                          >
-                            <ExternalLink size={13} className="mr-1 inline" />
-                            View Original Report
-                          </Button>
+                        <div className="pt-2 border-t border-ink-100 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              className="text-xs"
+                              onClick={() => setSummaryDoc(doc)}
+                            >
+                              <Sparkles size={13} className="mr-1 inline" />
+                              View AI Summary
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="text-xs"
+                              onClick={() => window.open(getDocumentViewUrl(doc.id), "_blank")}
+                            >
+                              <ExternalLink size={13} className="mr-1 inline" />
+                              View Original Report
+                            </Button>
+                          </div>
 
                           {needsReview && (
                             <Button
@@ -764,7 +1036,7 @@ export default function PatientProfile() {
                             </p>
                           </div>
                           <span className="text-xs text-brand-700 bg-white/80 border border-brand-200 px-2 py-1 rounded font-medium">
-                            {m.instructions || "⏰ 8:00 AM, 8:00 PM"}
+                            {m.instructions || "No reminder schedule configured"}
                           </span>
                         </div>
                       ))}
@@ -886,6 +1158,41 @@ export default function PatientProfile() {
           onVerified={handlePrescriptionVerified}
         />
       )}
+
+      <MedicalHistoryFormModal
+        open={historyModalOpen}
+        onClose={() => setHistoryModalOpen(false)}
+        patientId={effectiveId}
+        onSaved={() => {
+          fetchMedicalRecords();
+          fetchHistory();
+        }}
+      />
+
+      <CancerDiagnosisFormModal
+        open={cancerModalOpen}
+        onClose={() => setCancerModalOpen(false)}
+        patientId={effectiveId}
+        onSaved={() => fetchMedicalRecords()}
+      />
+
+      <GeneticTestFormModal
+        open={geneticModalOpen}
+        onClose={() => setGeneticModalOpen(false)}
+        patientId={effectiveId}
+        patientDocuments={documents}
+        onSaved={() => fetchMedicalRecords()}
+      />
+
+      <DocumentSummaryModal
+        open={Boolean(summaryDoc)}
+        onClose={() => {
+          setSummaryDoc(null);
+          fetchDocList();
+        }}
+        documentId={summaryDoc?.id}
+        initialDocument={summaryDoc}
+      />
 
       <Modal open={followUpOpen} onClose={() => setFollowUpOpen(false)} title="Schedule Follow-up">
         <form onSubmit={handleScheduleFollowUp} className="space-y-4">

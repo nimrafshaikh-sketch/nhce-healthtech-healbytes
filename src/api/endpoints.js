@@ -17,6 +17,7 @@ export const ENDPOINTS = {
   MEDICATION_REMINDERS: (medicationId) => `/medications/${medicationId}/reminders/`,
   MEDICATION_REMINDERS_ACKNOWLEDGE: (id) => `/medications/reminders/${id}/acknowledge/`,
   ALERTS: "/alerts/",
+  ALERT_ACKNOWLEDGE: (id) => `/alerts/${id}/acknowledge/`,
   ALERT_RESOLVE: (id) => `/alerts/${id}/resolve/`,
   ANALYTICS_PATIENT: (id) => `/analytics/patients/${id}/`,
   ANALYTICS_DOCTOR: "/analytics/me/",

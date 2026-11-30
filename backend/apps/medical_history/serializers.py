@@ -48,3 +48,12 @@ class GeneticTestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "recorded_by", "created_at", "updated_at"]
 
+    def validate(self, attrs):
+        patient = attrs.get("patient") or getattr(self.instance, "patient", None)
+        source_doc = attrs.get("source_document")
+        if source_doc is not None and patient is not None and source_doc.patient_id != patient.id:
+            raise serializers.ValidationError(
+                {"source_document": "Source document must belong to the same patient."}
+            )
+        return attrs
+

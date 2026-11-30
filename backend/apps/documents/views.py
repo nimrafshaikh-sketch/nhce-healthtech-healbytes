@@ -136,8 +136,9 @@ class DocumentListCreateView(generics.ListCreateAPIView):
             except Exception:
                 logger.exception("Chunk indexing failed for document %s; retrieval falls back to keyword search.", doc.id)
         except Exception as exc:
+            logger.exception("Document OCR/processing failed for document %s", doc.id)
             doc.processing_status = MedicalDocument.ProcessingStatus.FAILED
-            doc.save()
+            doc.save(update_fields=["processing_status"])
         return doc
 
 
@@ -603,5 +604,102 @@ class DocumentRAGSearchView(APIView):
             "results": results,
             "count": len(results)
         }, status=status.HTTP_200_OK)
+
+
+class DocumentAISummaryView(APIView):
+    """Generate (and persist in `extracted_data.ai_summary`) a structured clinical
+    AI summary of an authorized medical document so both patient and doctor see
+    the same key clinical points without opening the raw file.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        import requests
+        from django.conf import settings
+
+        document = get_object_or_404(
+            MedicalDocument.objects.select_related("patient", "patient__doctor"),
+            pk=pk,
+        )
+        patient = document.patient
+        user = request.user
+
+        is_self_patient = getattr(user, "is_patient", False) and patient.user_id == user.id
+        is_primary_doctor = getattr(user, "is_doctor", False) and patient.doctor_id == user.id
+        is_qr_doctor = getattr(user, "is_doctor", False) and QRAccessGrant.has_active_grant(
+            patient=patient, doctor=user
+        )
+        if not (is_self_patient or is_primary_doctor or is_qr_doctor):
+            raise PermissionDenied("You do not have authorization to summarize this medical document.")
+
+        extracted_data = dict(document.extracted_data or {})
+        refresh = bool(request.data.get("refresh"))
+        if not refresh and isinstance(extracted_data.get("ai_summary"), dict):
+            return Response(
+                {
+                    "document_id": document.id,
+                    "ai_summary": extracted_data["ai_summary"],
+                    "cached": True,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        ai_engine_url = (getattr(settings, "AI_ENGINE_URL", "") or "").strip().rstrip("/")
+        if not ai_engine_url:
+            return Response(
+                {"detail": "AI summarization service is not configured."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        payload = {
+            "title": document.title or "Medical Document",
+            "document_type": document.document_type or "OTHER",
+            "report_date": document.report_date.isoformat() if document.report_date else None,
+            "extracted_text": (document.extracted_text or "")[:15000],
+            "clinical_findings": extracted_data.get("clinical_findings") or [],
+        }
+        timeout = max(int(getattr(settings, "AI_ENGINE_TIMEOUT_SECONDS", 20)), 20)
+
+        try:
+            resp = requests.post(
+                f"{ai_engine_url}/api/v1/documents/summarize",
+                json=payload,
+                timeout=timeout,
+            )
+        except requests.Timeout:
+            return Response(
+                {"detail": "Document AI summary timed out. Please try again."},
+                status=status.HTTP_504_GATEWAY_TIMEOUT,
+            )
+        except requests.RequestException:
+            return Response(
+                {"detail": "Document AI summary service is temporarily unavailable."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        if resp.status_code >= 500:
+            return Response(
+                {"detail": "Document AI summary service is temporarily unavailable."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        if resp.status_code >= 400:
+            return Response(
+                {"detail": "Could not generate summary for this document."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ai_summary = resp.json()
+        extracted_data["ai_summary"] = ai_summary
+        document.extracted_data = extracted_data
+        document.save(update_fields=["extracted_data", "updated_at"])
+
+        return Response(
+            {
+                "document_id": document.id,
+                "ai_summary": ai_summary,
+                "cached": False,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 

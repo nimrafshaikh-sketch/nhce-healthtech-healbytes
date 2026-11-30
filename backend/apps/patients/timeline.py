@@ -20,6 +20,7 @@ a different patient could enter the list.
 
 from typing import Any, Dict, List
 
+from apps.alerts.models import Alert
 from apps.appointments.models import Appointment
 from apps.checkins.models import DailyCheckin
 from apps.documents.models import MedicalDocument
@@ -27,7 +28,7 @@ from apps.labtests.models import LabTestRequest
 from apps.medications.models import Medication
 
 
-def build_patient_timeline(patient) -> Dict[str, Any]:
+def build_patient_timeline(patient, *, include_unreleased_labs: bool = True) -> Dict[str, Any]:
     """Returns a chronological (most recent first) list of real clinical
     events for one patient, each tagged with its source record."""
     patient_id = patient.id
@@ -45,7 +46,7 @@ def build_patient_timeline(patient) -> Dict[str, Any]:
             "source": {"type": "appointment", "id": appt.id},
         })
 
-    for med in Medication.objects.filter(patient=patient):
+    for med in Medication.objects.filter(patient=patient).select_related("prescribed_by"):
         prescriber = med.prescribed_by.get_full_name() if med.prescribed_by else None
         events.append({
             "patient_id": patient_id,
@@ -79,13 +80,14 @@ def build_patient_timeline(patient) -> Dict[str, Any]:
         })
         result = getattr(req, "result", None)
         if result:
+            is_reviewed = result.reviewed_at is not None
             events.append({
                 "patient_id": patient_id,
                 "event_type": "LAB_RESULT",
-                "date": result.created_at.isoformat(),
-                "title": f"{req.get_test_name_display()} result recorded",
-                "detail": result.result_text,
-                "reviewed": result.reviewed_at is not None,
+                "date": (result.reviewed_at or result.created_at).isoformat(),
+                "title": f"{req.get_test_name_display()} result {'released' if is_reviewed else 'recorded'}",
+                "detail": result.result_text if (is_reviewed or include_unreleased_labs) else "Awaiting doctor review",
+                "reviewed": is_reviewed,
                 "source": {"type": "lab_test_result", "id": result.id},
             })
 
@@ -129,15 +131,38 @@ def build_patient_timeline(patient) -> Dict[str, Any]:
                 "source": {"type": "checkin", "id": chk.id},
             })
 
-    for doc in MedicalDocument.objects.filter(patient=patient):
+    for doc in MedicalDocument.objects.filter(patient=patient).select_related("verified_by"):
         events.append({
             "patient_id": patient_id,
             "event_type": "MEDICAL_DOCUMENT_UPLOADED",
             "date": doc.created_at.isoformat(),
             "title": f"{doc.get_document_type_display()} uploaded: {doc.title}",
             "detail": f"Status: {doc.get_processing_status_display()} / {doc.get_extraction_status_display()}",
+            "status": doc.extraction_status,
             "view_url": f"/api/documents/{doc.id}/view/",
             "source": {"type": "medical_document", "id": doc.id},
+        })
+        if doc.verified_at:
+            verifier = doc.verified_by.get_full_name() if doc.verified_by else None
+            events.append({
+                "patient_id": patient_id,
+                "event_type": "MEDICAL_DOCUMENT_VERIFIED",
+                "date": doc.verified_at.isoformat(),
+                "title": f"{doc.get_document_type_display()} verified: {doc.title}",
+                "detail": f"Reviewed by Dr. {verifier}" if verifier else "Verified by doctor",
+                "status": doc.extraction_status,
+                "source": {"type": "medical_document", "id": doc.id},
+            })
+
+    for alert in Alert.objects.filter(patient=patient):
+        events.append({
+            "patient_id": patient_id,
+            "event_type": "ALERT",
+            "date": alert.created_at.isoformat(),
+            "title": f"{alert.get_severity_display()} priority alert ({alert.get_status_display()})",
+            "detail": alert.reason or None,
+            "status": alert.status,
+            "source": {"type": "alert", "id": alert.id},
         })
 
     events.sort(key=lambda e: e["date"], reverse=True)

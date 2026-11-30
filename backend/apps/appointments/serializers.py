@@ -21,6 +21,56 @@ class AppointmentSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_by", "status", "queue_number", "checked_in_at", "created_at", "updated_at"]
 
 
+_ALLOWED_TRANSITIONS = {
+    Appointment.Status.REQUESTED: {
+        Appointment.Status.SCHEDULED,
+        Appointment.Status.CONFIRMED,
+        Appointment.Status.CANCELLED,
+        Appointment.Status.REJECTED,
+    },
+    Appointment.Status.SCHEDULED: {
+        Appointment.Status.REQUESTED,
+        Appointment.Status.CONFIRMED,
+        Appointment.Status.CHECKED_IN,
+        Appointment.Status.WAITING,
+        Appointment.Status.WITH_DOCTOR,
+        Appointment.Status.COMPLETED,
+        Appointment.Status.CANCELLED,
+        Appointment.Status.NO_SHOW,
+    },
+    Appointment.Status.CONFIRMED: {
+        Appointment.Status.REQUESTED,
+        Appointment.Status.CHECKED_IN,
+        Appointment.Status.WAITING,
+        Appointment.Status.WITH_DOCTOR,
+        Appointment.Status.COMPLETED,
+        Appointment.Status.CANCELLED,
+        Appointment.Status.NO_SHOW,
+    },
+    Appointment.Status.CHECKED_IN: {
+        Appointment.Status.WAITING,
+        Appointment.Status.WITH_DOCTOR,
+        Appointment.Status.COMPLETED,
+        Appointment.Status.CANCELLED,
+        Appointment.Status.NO_SHOW,
+    },
+    Appointment.Status.WAITING: {
+        Appointment.Status.WITH_DOCTOR,
+        Appointment.Status.COMPLETED,
+        Appointment.Status.CANCELLED,
+        Appointment.Status.NO_SHOW,
+    },
+    Appointment.Status.WITH_DOCTOR: {
+        Appointment.Status.COMPLETED,
+        Appointment.Status.CANCELLED,
+    },
+    Appointment.Status.COMPLETED: set(),
+    Appointment.Status.CANCELLED: set(),
+    Appointment.Status.REJECTED: set(),
+    Appointment.Status.NO_SHOW: set(),
+}
+
+
 class AppointmentWriteSerializer(serializers.ModelSerializer):
     """Used for both create (Doctor: own patients / Receptionist: any / Patient: self request)
     and update/reschedule - see apps.appointments.views for who's allowed which.
@@ -41,6 +91,15 @@ class AppointmentWriteSerializer(serializers.ModelSerializer):
         scheduled_at = attrs.get("scheduled_at") or getattr(self.instance, "scheduled_at", None)
         duration = attrs.get("duration_minutes") or getattr(self.instance, "duration_minutes", 30)
         new_status = attrs.get("status") or getattr(self.instance, "status", Appointment.Status.SCHEDULED)
+
+        if self.instance is not None and "status" in attrs:
+            current_status = self.instance.status
+            if new_status != current_status:
+                allowed = _ALLOWED_TRANSITIONS.get(current_status, set())
+                if new_status not in allowed:
+                    raise serializers.ValidationError(
+                        {"status": f"Cannot transition appointment from '{current_status}' to '{new_status}'."}
+                    )
 
         # Skip overlap check when cancelling/rejecting/marking no-show/completing without rescheduling
         if doctor and scheduled_at and new_status not in (
