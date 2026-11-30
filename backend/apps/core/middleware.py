@@ -4,7 +4,10 @@ from django.http import HttpResponse
 
 # Default: local Vite dev server only. Override with a comma-separated list
 # via CORS_ALLOWED_ORIGINS for any other deployment.
-_DEFAULT_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+_DEFAULT_ALLOWED_ORIGINS = (
+    "http://localhost:5173,http://127.0.0.1:5173,"
+    "http://localhost:5174,http://127.0.0.1:5174"
+)
 
 
 class SimpleCorsMiddleware:

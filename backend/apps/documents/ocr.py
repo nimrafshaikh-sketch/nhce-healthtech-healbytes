@@ -196,8 +196,67 @@ def sanitize_document_text(text: str) -> str:
     """Sanitizes document text to prevent prompt injection and remove unprintable control characters."""
     if not text:
         return ""
-    cleaned = _INJECTION_RE.sub("[SANITIZED_PROMPT_INJECTION_ATTEMPT]", text)
+    cleaned = text.replace("\x00", "")
+    cleaned = _INJECTION_RE.sub("[SANITIZED_PROMPT_INJECTION_ATTEMPT]", cleaned)
     return cleaned.strip()
+
+
+def _is_readable_text(s: str) -> bool:
+    """Return True if extracted text looks like genuine human-readable prose rather than binary stream bytes."""
+    if not s or len(s.strip()) < 3:
+        return False
+    printable = sum(1 for ch in s if ch.isprintable() or ch in "\n\r\t")
+    alnum_space = sum(1 for ch in s if ch.isalnum() or ch.isspace() or ch in ".,:-/%()[]")
+    return (printable / len(s)) >= 0.90 and (alnum_space / len(s)) >= 0.70
+
+
+def _extract_pdf_text(content: bytes) -> str:
+    """Extract text from PDF text operators, FlateDecode streams, or embedded JPEG/PNG images via OCR."""
+    import zlib
+
+    collected: list[str] = []
+
+    # 1. Try PDF text operators in uncompressed or FlateDecode-compressed streams
+    streams = re.findall(rb"stream\r?\n(.*?)\r?\nendstream", content, re.DOTALL)
+    for stream_bytes in streams:
+        candidate = stream_bytes
+        if not stream_bytes.lstrip().startswith((b"BT", b"q ", b"/")):
+            try:
+                candidate = zlib.decompress(stream_bytes)
+            except Exception:
+                candidate = b""
+        if candidate:
+            text_src = candidate.decode("latin-1", errors="ignore")
+            parts = re.findall(r"\(([^\(\)\\]{2,})\)\s*(?:Tj|'|\"|TJ)", text_src)
+            clean_parts = [p for p in parts if _is_readable_text(p)]
+            if clean_parts:
+                collected.append(" ".join(clean_parts))
+
+    if collected:
+        joined = "\n".join(collected).strip()
+        if _is_readable_text(joined):
+            return joined
+
+    # 2. Scanned PDF fallback: OCR any embedded JPEG/PNG images inside the PDF
+    ocr_pages: list[str] = []
+    for stream_bytes in streams:
+        img_bytes = None
+        jpeg_idx = stream_bytes.find(b"\xff\xd8\xff")
+        png_idx = stream_bytes.find(b"\x89PNG\r\n\x1a\n")
+        if jpeg_idx != -1:
+            end_idx = stream_bytes.rfind(b"\xff\xd9")
+            img_bytes = stream_bytes[jpeg_idx : end_idx + 2] if end_idx > jpeg_idx else stream_bytes[jpeg_idx:]
+        elif png_idx != -1:
+            img_bytes = stream_bytes[png_idx:]
+        if img_bytes:
+            text = _ocr_image_bytes(img_bytes)
+            if text and _is_readable_text(text):
+                ocr_pages.append(text.strip())
+
+    if ocr_pages:
+        return "\n\n".join(ocr_pages)
+
+    return ""
 
 
 def extract_text_from_file(file_obj, file_type: str = "") -> str:
@@ -212,19 +271,14 @@ def extract_text_from_file(file_obj, file_type: str = "") -> str:
             if ocr_res:
                 return ocr_res
 
-        # If text/plain or readable UTF-8
         if isinstance(content, bytes):
+            if content.lstrip().startswith(b"%PDF"):
+                return _extract_pdf_text(content)
             try:
                 decoded = content.decode("utf-8", errors="ignore")
-                if "%PDF" in decoded[:20]:
-                    text_parts = re.findall(r"\(([^\(\)\\]{2,})\)\s*(?:Tj|'|\")", decoded)
-                    if text_parts:
-                        return "\n".join(text_parts)
-                    printable = re.findall(r"[A-Za-z0-9\.,:\-%/ ]{3,}", decoded)
-                    return " ".join(printable)
-                return decoded
+                return decoded if _is_readable_text(decoded) else ""
             except Exception:
-                return str(content)
+                return ""
         return str(content)
     except Exception as exc:
         logger.warning("Failed to extract raw text: %s", exc)

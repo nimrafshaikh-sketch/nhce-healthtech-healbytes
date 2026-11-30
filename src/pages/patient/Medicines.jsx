@@ -5,15 +5,15 @@ import EmptyState from "../../components/ui/EmptyState";
 import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { getMedications } from "../../api/medication.api";
-import { logMedicationDose } from "../../api/medicalHistory.api";
+import { getMedicationLogs, logMedicationDose } from "../../api/medicalHistory.api";
 import { getPrescriptionsForPatient } from "../../api/prescription.api";
 import { USE_MOCK } from "../../api/client";
 import { parseDateInput } from "../../utils/dateUtils";
 
 const GROUPS = [
-  { key: "MORNING", label: "Morning", icon: Sun, subtitle: "8:00 AM" },
-  { key: "AFTERNOON", label: "Afternoon", icon: Sunset, subtitle: "1:00 PM" },
-  { key: "EVENING", label: "Evening", icon: Moon, subtitle: "8:00 PM" },
+  { key: "MORNING", label: "Morning", icon: Sun, subtitle: "8:00 AM", defaultTime: "08:00" },
+  { key: "AFTERNOON", label: "Afternoon", icon: Sunset, subtitle: "1:00 PM", defaultTime: "13:00" },
+  { key: "EVENING", label: "Evening", icon: Moon, subtitle: "8:00 PM", defaultTime: "20:00" },
 ];
 
 export default function Medicines() {
@@ -21,13 +21,22 @@ export default function Medicines() {
   const { currentPatient, getMedicationsForPatient, markMedicationStatus } = useData();
   const patientId = currentPatient?.id ?? user?.patient_id ?? (USE_MOCK ? user?.id : null);
   const [liveMedications, setLiveMedications] = useState(null);
+  const [todayLogs, setTodayLogs] = useState([]);
   const [prescriptions, setPrescriptions] = useState([]);
+  const [pendingSlots, setPendingSlots] = useState({});
+  const [actionError, setActionError] = useState(null);
+
+  const todayStr = new Date().toLocaleDateString("en-CA");
 
   const loadData = useCallback(() => {
     if (!USE_MOCK) {
-      getMedications()
-        .then((data) => {
-          setLiveMedications(Array.isArray(data) ? data : []);
+      Promise.all([
+        getMedications(),
+        getMedicationLogs({ log_date: todayStr }),
+      ])
+        .then(([meds, logs]) => {
+          setLiveMedications(Array.isArray(meds) ? meds : []);
+          setTodayLogs(Array.isArray(logs) ? logs : []);
         })
         .catch(console.error);
     }
@@ -38,32 +47,73 @@ export default function Medicines() {
         })
         .catch(console.error);
     }
-  }, [patientId]);
+  }, [patientId, todayStr]);
 
   useEffect(() => {
     loadData();
+    const onFocus = () => loadData();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [loadData]);
 
-  const handleMarkStatus = async (medicationId, status) => {
-    const now = new Date();
-    setLiveMedications((prev) => {
-      const source = prev !== null ? prev : getMedicationsForPatient(patientId);
-      return source.map((m) =>
-        m.id === medicationId ? { ...m, status, takenAt: status === "TAKEN" ? now : null } : m
-      );
-    });
+  const getSlotTimeForGroup = (m, slotKey, defaultTime) => {
+    if (m.reminder_times && m.reminder_times.length > 0) {
+      const match = m.reminder_times.find((t) => {
+        const h = parseInt(t.split(":")[0], 10);
+        if (slotKey === "MORNING") return h >= 4 && h < 12;
+        if (slotKey === "AFTERNOON") return h >= 12 && h < 17;
+        if (slotKey === "EVENING") return h >= 17 || h < 4;
+        return false;
+      });
+      if (match) return match;
+    }
+    return defaultTime;
+  };
+
+  const logBySlot = new Map();
+  for (const log of todayLogs) {
+    const timeKey = log.scheduled_time ? String(log.scheduled_time).slice(0, 5) : "default";
+    logBySlot.set(`${log.medication}-${timeKey}`, log);
+  }
+
+  const handleMarkStatus = async (medicationId, status, slotKey, slotTime) => {
+    const reqKey = `${medicationId}-${slotKey}`;
+    if (pendingSlots[reqKey]) return;
+    setActionError(null);
+
+    if (USE_MOCK) {
+      const now = new Date();
+      setLiveMedications((prev) => {
+        const source = prev !== null ? prev : getMedicationsForPatient(patientId);
+        return source.map((m) =>
+          m.id === medicationId ? { ...m, status, takenAt: status === "TAKEN" ? now : null } : m
+        );
+      });
+      await markMedicationStatus(medicationId, status).catch(console.error);
+      return;
+    }
+
+    setPendingSlots((prev) => ({ ...prev, [reqKey]: true }));
     try {
-      await markMedicationStatus(medicationId, status);
-      if (!USE_MOCK) {
-        const todayStr = new Date().toISOString().split("T")[0];
-        await logMedicationDose({
-          medication: medicationId,
-          log_date: todayStr,
-          status: status === "TAKEN" ? "taken" : "missed",
-        }).catch(() => {});
-      }
+      const savedLog = await logMedicationDose({
+        medication: medicationId,
+        log_date: todayStr,
+        scheduled_time: slotTime,
+        status: status === "TAKEN" ? "taken" : "missed",
+      });
+      setTodayLogs((prev) => {
+        const filtered = prev.filter((l) => l.id !== savedLog.id);
+        return [savedLog, ...filtered];
+      });
     } catch (e) {
       console.error("Error marking status:", e);
+      setActionError(e?.message || "Could not save medication status. Please try again.");
+    } finally {
+      setPendingSlots((prev) => {
+        const next = { ...prev };
+        delete next[reqKey];
+        return next;
+      });
     }
   };
 
@@ -175,7 +225,12 @@ export default function Medicines() {
       {/* Active Daily Schedule */}
       <div className="mt-8 space-y-7">
         <h2 className="text-sm font-semibold text-ink-900 mb-4">Daily Schedule</h2>
-        {GROUPS.map(({ key, label, subtitle, icon: Icon }) => {
+        {actionError && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {actionError}
+          </div>
+        )}
+        {GROUPS.map(({ key, label, subtitle, icon: Icon, defaultTime }) => {
           const items = activeMeds.filter((m) => belongsToSlot(m, key));
           if (!items.length) return null;
           return (
@@ -184,17 +239,28 @@ export default function Medicines() {
                 <div className="flex items-center gap-2">
                   <Icon size={14} className="text-brand-600" /> {label}
                 </div>
-                <span className="text-[11px] text-ink-400 font-normal">⏰ {subtitle}</span>
+                <span className="text-[11px] text-ink-400 font-normal">{subtitle}</span>
               </div>
               <div className="space-y-2.5">
-                {items.map((m) => (
-                  <MedicationCard
-                    key={`${m.id}-${key}`}
-                    medication={m}
-                    onMarkTaken={() => handleMarkStatus(m.id, "TAKEN")}
-                    onMarkMissed={() => handleMarkStatus(m.id, "MISSED")}
-                  />
-                ))}
+                {items.map((m) => {
+                  const slotTime = getSlotTimeForGroup(m, key, defaultTime);
+                  const matchedLog = logBySlot.get(`${m.id}-${slotTime}`) || logBySlot.get(`${m.id}-default`);
+                  const hydratedMed = matchedLog
+                    ? {
+                        ...m,
+                        status: String(matchedLog.status).toUpperCase(),
+                        takenAt: matchedLog.confirmed_at || m.takenAt || null,
+                      }
+                    : m;
+                  return (
+                    <MedicationCard
+                      key={`${m.id}-${key}`}
+                      medication={hydratedMed}
+                      onMarkTaken={() => handleMarkStatus(m.id, "TAKEN", key, slotTime)}
+                      onMarkMissed={() => handleMarkStatus(m.id, "MISSED", key, slotTime)}
+                    />
+                  );
+                })}
               </div>
             </div>
           );

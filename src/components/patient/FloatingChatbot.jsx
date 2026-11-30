@@ -1,76 +1,108 @@
 import React, { useState, useRef, useEffect } from "react";
-import { MessageCircle, X, Send, Sparkles, ShieldAlert } from "lucide-react";
-import { useAuth } from "../../context/AuthContext";
-import { useData } from "../../context/DataContext";
+import { MessageCircle, X, Send, Sparkles, ShieldAlert, RotateCcw } from "lucide-react";
 import { apiFetch, USE_MOCK } from "../../api/client";
 
 const SUGGESTED_QUESTIONS = [
-  "How do I upload a prescription?",
-  "What do my active medications do?",
-  "How do I complete my daily check-in?",
+  "What is my next appointment?",
+  "What medicines should I take today?",
+  "Have my reports been reviewed?",
+  "Show my recent medical documents.",
+  "What does my latest lab report say?",
+  "Have I completed today's check-in?",
 ];
 
+const INITIAL_ASSISTANT_MESSAGE = {
+  role: "assistant",
+  text: "Hi! I'm your HealBytes Care Assistant. I can answer questions using your HealBytes appointments, uploaded documents, prescriptions, lab results, check-ins, and alerts, or help you navigate the portal. Note: I cannot diagnose or prescribe.",
+};
+
 export default function FloatingChatbot() {
-  const { user } = useAuth();
-  const { currentPatient } = useData();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [messages, setMessages] = useState([
-    {
-      role: "assistant",
-      text: "Hi! I'm your HealBytes care assistant. I can help you navigate the app, explain your prescriptions or medical terms, and answer questions about appointments. Note: I cannot diagnose or prescribe.",
-    },
-  ]);
+  const [lastFailedQuery, setLastFailedQuery] = useState(null);
+  const [messages, setMessages] = useState([INITIAL_ASSISTANT_MESSAGE]);
   const endRef = useRef(null);
 
   useEffect(() => {
     if (open && endRef.current) {
       endRef.current.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, open]);
+  }, [messages, sending, open]);
 
-  async function sendMessage(text) {
-    const query = (text || input).trim();
+  async function sendMessage(text, { isRetry = false } = {}) {
+    const query = (text ?? input).trim();
     if (!query || sending) return;
-    setInput("");
-    setMessages((prev) => [...prev, { role: "user", text: query }]);
+    if (query.length > 2000) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          isError: true,
+          text: "Your message is too long (maximum 2,000 characters). Please shorten it and try again.",
+        },
+      ]);
+      return;
+    }
+
+    if (!isRetry) {
+      setInput("");
+    }
+    setLastFailedQuery(null);
+
+    const historyForRequest = messages
+      .slice(1) // skip static welcome message
+      .filter((m) => !m.isError && m.text)
+      .slice(-10)
+      .map((m) => ({
+        role: m.role === "user" ? "user" : "agent",
+        text: m.text,
+      }));
+
+    if (!isRetry) {
+      setMessages((prev) => [...prev, { role: "user", text: query }]);
+    }
     setSending(true);
 
     try {
       if (USE_MOCK) {
-        await new Promise((r) => setTimeout(r, 400));
         setMessages((prev) => [
           ...prev,
           {
             role: "assistant",
-            text: "You can upload prescriptions or medical reports from the 'Upload Medical Reports & Prescriptions' card on your Home screen. Once uploaded, your doctor will review and verify any extracted medications.",
+            isError: true,
+            text: "Care Assistant is unavailable in offline mock mode. Connect to the HealBytes backend to ask questions about your records.",
           },
         ]);
         return;
       }
 
-      const patientId = currentPatient?.id ?? user?.patient_id;
       const res = await apiFetch("/analytics/patient-assistant/", {
         method: "POST",
-        body: { message: query, patient_id: patientId },
+        body: {
+          message: query,
+          conversation_history: historyForRequest,
+        },
       });
+
+      const replyText = (res?.reply || "").trim();
+      if (!replyText) {
+        throw new Error("The Care Assistant returned an empty response.");
+      }
+
+      setMessages((prev) => [...prev, { role: "assistant", text: replyText }]);
+    } catch (err) {
+      setLastFailedQuery(query);
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", text: res.reply || res.response || res.answer || "I'm here to help with your HealBytes care portal." },
+        {
+          role: "assistant",
+          isError: true,
+          text:
+            err?.message ||
+            "The Care Assistant is temporarily unavailable. Please try again shortly.",
+        },
       ]);
-    } catch {
-      // Helpful local fallback if assistant endpoint is offline
-      const lower = query.toLowerCase();
-      let fallback = "I can help you navigate HealBytes, upload reports, track medications, or prepare for appointments. For medical advice, please contact your doctor.";
-      if (lower.includes("upload") || lower.includes("prescription") || lower.includes("report")) {
-        fallback = "To upload a prescription or report, tap 'Upload Medical Reports & Prescriptions' on your Home screen (or visit /patient/documents). Your doctor will review and approve extracted medicines before they appear in your active schedule.";
-      } else if (lower.includes("check-in") || lower.includes("checkin")) {
-        fallback = "Tap the 'Check-in' tab at the bottom to complete your daily symptom check-in step by step.";
-      } else if (lower.includes("medicine") || lower.includes("medication") || lower.includes("dose")) {
-        fallback = "Go to the 'Medicines' tab at the bottom to view doctor-verified prescriptions and mark doses as taken.";
-      }
-      setMessages((prev) => [...prev, { role: "assistant", text: fallback }]);
     } finally {
       setSending(false);
     }
@@ -78,7 +110,6 @@ export default function FloatingChatbot() {
 
   return (
     <>
-      {/* Floating Chat Button */}
       {!open && (
         <button
           type="button"
@@ -90,16 +121,19 @@ export default function FloatingChatbot() {
         </button>
       )}
 
-      {/* Compact Chat Overlay */}
       {open && (
-        <div className="fixed bottom-20 right-4 z-50 flex h-[430px] w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-2xl">
+        <div
+          role="dialog"
+          aria-label="HealBytes Care Assistant"
+          className="fixed bottom-20 right-4 z-50 flex h-[460px] max-h-[calc(100vh-7rem)] w-[350px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-2xl sm:w-[380px]"
+        >
           {/* Header */}
           <div className="flex items-center justify-between bg-brand-700 px-4 py-3 text-white">
             <div className="flex items-center gap-2">
               <Sparkles size={16} />
               <div>
-                <p className="text-sm font-semibold leading-tight">HealBytes Assistant</p>
-                <p className="text-[10px] text-brand-100">Care navigation &amp; Rx guidance</p>
+                <p className="text-sm font-semibold leading-tight">HealBytes Care Assistant</p>
+                <p className="text-[10px] text-brand-100">Powered by your HealBytes records</p>
               </div>
             </div>
             <button
@@ -112,10 +146,10 @@ export default function FloatingChatbot() {
             </button>
           </div>
 
-          {/* Disclaimer */}
+          {/* Safety Disclaimer */}
           <div className="flex items-center gap-1.5 border-b border-amber-100 bg-amber-50 px-3 py-1.5 text-[10px] text-amber-800">
             <ShieldAlert size={12} className="shrink-0" />
-            <span>Informational only — does not diagnose or prescribe.</span>
+            <span>Informational only — does not diagnose, prescribe, or replace your doctor.</span>
           </div>
 
           {/* Messages */}
@@ -123,33 +157,51 @@ export default function FloatingChatbot() {
             {messages.map((m, idx) => (
               <div key={idx} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
                 <div
-                  className={`max-w-[85%] rounded-2xl px-3 py-2 leading-relaxed ${
+                  className={`max-w-[85%] break-words whitespace-pre-wrap rounded-2xl px-3 py-2 leading-relaxed ${
                     m.role === "user"
-                      ? "bg-brand-700 text-white rounded-br-sm"
-                      : "bg-canvas-soft text-ink-800 border border-ink-100 rounded-bl-sm"
+                      ? "rounded-br-sm bg-brand-700 text-white"
+                      : m.isError
+                      ? "rounded-bl-sm border border-red-200 bg-red-50 text-red-800"
+                      : "rounded-bl-sm border border-ink-100 bg-canvas-soft text-ink-800"
                   }`}
                 >
                   {m.text}
                 </div>
               </div>
             ))}
+
+            {lastFailedQuery && !sending && (
+              <div className="flex justify-start">
+                <button
+                  type="button"
+                  onClick={() => sendMessage(lastFailedQuery, { isRetry: true })}
+                  className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-white px-3 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                >
+                  <RotateCcw size={11} /> Retry last question
+                </button>
+              </div>
+            )}
+
             {sending && (
               <div className="flex justify-start">
-                <div className="rounded-2xl bg-canvas-soft px-3 py-2 text-ink-400">Thinking…</div>
+                <div className="rounded-2xl border border-ink-100 bg-canvas-soft px-3 py-2 text-ink-500">
+                  Checking your records…
+                </div>
               </div>
             )}
             <div ref={endRef} />
           </div>
 
-          {/* Quick Suggestions */}
+          {/* Suggested Starter Questions */}
           {messages.length <= 2 && (
             <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-t border-ink-100 px-3 py-2">
               {SUGGESTED_QUESTIONS.map((q) => (
                 <button
                   key={q}
                   type="button"
+                  disabled={sending}
                   onClick={() => sendMessage(q)}
-                  className="whitespace-nowrap rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[10px] font-medium text-brand-800 hover:bg-brand-100"
+                  className="whitespace-nowrap rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[10px] font-medium text-brand-800 hover:bg-brand-100 disabled:opacity-50"
                 >
                   {q}
                 </button>
@@ -169,13 +221,15 @@ export default function FloatingChatbot() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask a question..."
-              className="flex-1 rounded-xl border border-ink-200 px-3 py-1.5 text-xs text-ink-900 focus:border-brand-500 focus:outline-none"
+              placeholder="Ask about your appointments, meds, reports…"
+              maxLength={2000}
+              disabled={sending}
+              className="flex-1 rounded-xl border border-ink-200 px-3 py-1.5 text-xs text-ink-900 focus:border-brand-500 focus:outline-none disabled:bg-canvas-soft"
             />
             <button
               type="submit"
               disabled={!input.trim() || sending}
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-700 text-white disabled:opacity-40 hover:bg-brand-800"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-40"
               aria-label="Send message"
             >
               <Send size={14} />
@@ -186,4 +240,3 @@ export default function FloatingChatbot() {
     </>
   );
 }
-

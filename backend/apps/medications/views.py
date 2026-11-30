@@ -230,21 +230,50 @@ class MedicationLogListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         if getattr(user, "is_patient", False):
-            return MedicationLog.objects.filter(patient__user=user).order_by("-log_date", "-scheduled_time")
-        if getattr(user, "is_doctor", False):
+            qs = MedicationLog.objects.filter(patient__user=user)
+        elif getattr(user, "is_doctor", False):
             qs = MedicationLog.objects.filter(patient__doctor=user)
             patient_id = self.request.query_params.get("patient")
             if patient_id:
                 qs = qs.filter(patient_id=patient_id)
-            return qs.order_by("-log_date", "-scheduled_time")
-        return MedicationLog.objects.none()
+        else:
+            return MedicationLog.objects.none()
 
-    def perform_create(self, serializer):
-        user = self.request.user
+        log_date = self.request.query_params.get("log_date")
+        if log_date:
+            qs = qs.filter(log_date=log_date)
+        medication_id = self.request.query_params.get("medication")
+        if medication_id and str(medication_id).isdigit():
+            qs = qs.filter(medication_id=int(medication_id))
+        return qs.order_by("-log_date", "-scheduled_time")
+
+    def create(self, request, *args, **kwargs):
+        user = request.user
         if not getattr(user, "is_patient", False):
             raise PermissionDenied("Only patients can log medication adherence.")
         patient = user.patient_profile
-        serializer.save(patient=patient, confirmed_at=timezone.now())
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        medication = data["medication"]
+
+        if medication.patient_id != patient.id:
+            raise PermissionDenied("You cannot log doses for another patient's medication.")
+
+        log, created = MedicationLog.objects.update_or_create(
+            patient=patient,
+            medication=medication,
+            log_date=data["log_date"],
+            scheduled_time=data.get("scheduled_time"),
+            defaults={
+                "status": data.get("status", MedicationLog.Status.TAKEN),
+                "notes": data.get("notes", ""),
+                "confirmed_at": timezone.now(),
+            },
+        )
+        out = self.get_serializer(log)
+        return Response(out.data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
 @extend_schema(tags=["Medications"], summary="Retrieve or update a specific medication adherence log")

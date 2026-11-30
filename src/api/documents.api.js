@@ -87,6 +87,17 @@ export async function verifyPrescriptionDocument(documentId, data) {
   });
 }
 
+export async function generateDocumentAISummary(documentId, { refresh = false } = {}) {
+  if (USE_MOCK) {
+    await mockDelay(400);
+    return null;
+  }
+  return apiFetch(`/documents/${documentId}/ai-summary/`, {
+    method: "POST",
+    body: { refresh },
+  });
+}
+
 export function getDocumentViewUrl(documentId) {
   const token = currentToken();
   if (token) {

@@ -111,3 +111,37 @@ class PatientTimelineEndpointTests(APITestCase):
     def test_patient_can_view_own_timeline(self):
         resp = self.client.get(reverse("analytics-me-timeline"), **auth_headers(self.patient_user))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+    def test_unauthenticated_timeline_rejected(self):
+        resp = self.client.get(reverse("analytics-me-timeline"))
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_patient_cannot_view_another_patients_timeline(self):
+        other_patient = Patient.objects.create(doctor=self.doctor_a, full_name="Other Patient")
+        resp = self.client.get(
+            reverse("analytics-patient-timeline", args=[other_patient.id]),
+            **auth_headers(self.patient_user),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_patient_timeline_hides_unreleased_lab_result_text_and_includes_alerts(self):
+        from apps.alerts.models import Alert
+
+        req = LabTestRequest.objects.create(patient=self.patient, requested_by=self.doctor_a, test_name="CBC")
+        LabTestResult.objects.create(request=req, result_text="CONFIDENTIAL_UNRELEASED")
+        Alert.objects.create(
+            patient=self.patient,
+            severity="high",
+            recipient_role="doctor",
+            reason="Elevated fever",
+        )
+
+        resp = self.client.get(reverse("analytics-me-timeline"), **auth_headers(self.patient_user))
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        events = resp.data["events"]
+        lab_events = [e for e in events if e["event_type"] == "LAB_RESULT"]
+        self.assertEqual(len(lab_events), 1)
+        self.assertNotIn("CONFIDENTIAL_UNRELEASED", lab_events[0]["detail"])
+        self.assertEqual(lab_events[0]["detail"], "Awaiting doctor review")
+        alert_events = [e for e in events if e["event_type"] == "ALERT"]
+        self.assertEqual(len(alert_events), 1)

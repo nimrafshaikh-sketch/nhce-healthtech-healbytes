@@ -145,3 +145,139 @@ class EndToEndDoctorPatientWorkflowTests(APITestCase):
         cross_resp = self.client.get(url, **auth_headers(self.patient_b_user))
         self.assertEqual(cross_resp.status_code, status.HTTP_403_FORBIDDEN)
 
+
+class DoctorStructuredMedicalRecordsTests(APITestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        self.doctor = make_doctor(email="sr_doc@example.com", username="sr_doc")
+        self.other_doctor = make_doctor(email="sr_other@example.com", username="sr_other")
+        self.patient_user = make_patient_user(email="sr_pat@example.com", username="sr_pat")
+        self.other_patient_user = make_patient_user(email="sr_patb@example.com", username="sr_patb")
+        self.receptionist = User.objects.create_user(
+            username="sr_recep",
+            email="sr_recep@example.com",
+            password="Password123!",
+            role="receptionist",
+        )
+
+        self.patient = Patient.objects.create(
+            doctor=self.doctor,
+            user=self.patient_user,
+            full_name="Structured Patient",
+        )
+        self.other_patient = Patient.objects.create(
+            doctor=self.other_doctor,
+            user=self.other_patient_user,
+            full_name="Other Structured Patient",
+        )
+        self.own_doc = MedicalDocument.objects.create(
+            patient=self.patient,
+            uploaded_by=self.patient_user,
+            document_type=MedicalDocument.DocumentType.GENETIC_REPORT,
+            title="BRCA Panel PDF",
+            file=SimpleUploadedFile("brca.txt", b"BRCA1 test report", content_type="text/plain"),
+        )
+        self.other_doc = MedicalDocument.objects.create(
+            patient=self.other_patient,
+            uploaded_by=self.other_patient_user,
+            document_type=MedicalDocument.DocumentType.GENETIC_REPORT,
+            title="Other Patient Report",
+            file=SimpleUploadedFile("other.txt", b"Other report", content_type="text/plain"),
+        )
+
+    def test_primary_doctor_creates_all_three_records_and_patient_sees_same_ids(self):
+        h_resp = self.client.post(
+            reverse("medical-history-list"),
+            data={
+                "patient": self.patient.id,
+                "diagnosis": "Hypertension",
+                "treatment": "Amlodipine 5mg",
+                "symptoms": ["Headache"],
+                "allergies": ["Penicillin"],
+            },
+            format="json",
+            **auth_headers(self.doctor),
+        )
+        self.assertEqual(h_resp.status_code, status.HTTP_201_CREATED, h_resp.data)
+
+        c_resp = self.client.post(
+            reverse("cancer-diagnosis-list"),
+            data={
+                "patient": self.patient.id,
+                "cancer_type": "Breast Carcinoma",
+                "primary_location": "Left breast",
+                "diagnosis_date": "2026-10-01",
+                "stage": "Stage IIA",
+                "treatment_intent": "Curative",
+            },
+            format="json",
+            **auth_headers(self.doctor),
+        )
+        self.assertEqual(c_resp.status_code, status.HTTP_201_CREATED, c_resp.data)
+
+        g_resp = self.client.post(
+            reverse("genetic-test-list"),
+            data={
+                "patient": self.patient.id,
+                "test_name": "BRCA1/2 Panel",
+                "gene_name": "BRCA1",
+                "germline_somatic": "germline",
+                "variant_classification": "pathogenic",
+                "testing_date": "2026-10-15",
+                "source_document": self.own_doc.id,
+                "test_result": "Pathogenic variant detected",
+            },
+            format="json",
+            **auth_headers(self.doctor),
+        )
+        self.assertEqual(g_resp.status_code, status.HTTP_201_CREATED, g_resp.data)
+
+        # Patient retrieves the exact same record IDs
+        pat_records = self.client.get(
+            reverse("patient-medical-records", args=[self.patient.id]),
+            **auth_headers(self.patient_user),
+        )
+        self.assertEqual(pat_records.status_code, status.HTTP_200_OK)
+        self.assertEqual(pat_records.data["medical_history"][0]["id"], h_resp.data["id"])
+        self.assertEqual(pat_records.data["cancer_diagnoses"][0]["id"], c_resp.data["id"])
+        self.assertEqual(pat_records.data["genetic_tests"][0]["id"], g_resp.data["id"])
+        self.assertEqual(pat_records.data["genetic_tests"][0]["source_document"], self.own_doc.id)
+
+    def test_unauthorized_actors_cannot_create_structured_records(self):
+        for url_name, payload in (
+            ("medical-history-list", {"patient": self.patient.id, "diagnosis": "Test"}),
+            ("cancer-diagnosis-list", {"patient": self.patient.id, "cancer_type": "Test"}),
+            ("genetic-test-list", {"patient": self.patient.id, "test_name": "Test"}),
+        ):
+            for actor in (self.other_doctor, self.patient_user, self.receptionist):
+                resp = self.client.post(reverse(url_name), data=payload, format="json", **auth_headers(actor))
+                self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN, f"{url_name} allowed {actor.role}")
+
+    def test_genetic_test_rejects_other_patients_source_document(self):
+        resp = self.client.post(
+            reverse("genetic-test-list"),
+            data={
+                "patient": self.patient.id,
+                "test_name": "BRCA1/2",
+                "source_document": self.other_doc.id,
+            },
+            format="json",
+            **auth_headers(self.doctor),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_fields_rejected(self):
+        resp = self.client.post(
+            reverse("genetic-test-list"),
+            data={
+                "patient": self.patient.id,
+                "test_name": "BRCA1/2",
+                "germline_somatic": "invalid_choice",
+            },
+            format="json",
+            **auth_headers(self.doctor),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+

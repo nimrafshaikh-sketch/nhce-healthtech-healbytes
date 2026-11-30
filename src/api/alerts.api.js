@@ -24,7 +24,11 @@ function normalizeAlert(raw) {
     riskLevel: severityMap[raw.severity] || "LOW",
     riskScore: null,
     message: raw.reason || "",
+    recipientRole: raw.recipient_role || "",
     detectedAt: raw.created_at,
+    acknowledgedAt: raw.acknowledged_at || null,
+    acknowledgedBy: raw.acknowledged_by ?? null,
+    rawStatus: raw.status || "open",
     status: raw.status === "resolved" ? "RESOLVED" : "ACTIVE",
   };
 }
@@ -37,6 +41,14 @@ export async function getAlerts() {
   const data = await apiFetch(ENDPOINTS.ALERTS);
   const list = Array.isArray(data) ? data : data.results || [];
   return list.map(normalizeAlert);
+}
+
+export async function acknowledgeAlert(alertId) {
+  if (USE_MOCK) {
+    await mockDelay(300);
+    return { id: alertId, status: "acknowledged", acknowledged_at: new Date().toISOString() };
+  }
+  return apiFetch(ENDPOINTS.ALERT_ACKNOWLEDGE(alertId), { method: "POST" });
 }
 
 export async function resolveAlert(alertId) {
